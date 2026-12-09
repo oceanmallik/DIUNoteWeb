@@ -1390,6 +1390,7 @@ code, .mono-text, .mono-pill {
 .status-box {
   padding: 8px 12px;
   border-radius: var(--radius);
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 

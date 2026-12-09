@@ -33,6 +33,12 @@ if (!hasSupabaseCdn) {
 // Initialize Supabase JS v2 client from CDN global (URL first, anon/publishable key second)
 const supabase = window.supabase.createClient(cleanSupabaseUrl, cleanSupabaseKey);
 
+// Configure pdf.js worker source
+if (window.pdfjsLib) {
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+
 // ==================== CONSTANTS ====================
 const ALLOWED_EXTENSIONS = ['pdf', 'c', 'cpp', 'py', 'sql'];
 const CODE_EXTENSIONS = ['c', 'cpp', 'py', 'sql'];
@@ -1258,6 +1264,90 @@ function setUploadStatus(message, type = 'info') {
   box.className = `status-box ${type}`;
 }
 
+async function compressPdfFile(file, onStatus) {
+  try {
+    if (!window.PDFLib) {
+      return file;
+    }
+
+    onStatus?.('Optimizing PDF...');
+    const arrayBuffer = await file.arrayBuffer();
+    const pdfDoc = await window.PDFLib.PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+    const pageCount = pdfDoc.getPageCount();
+    if (!pageCount) {
+      return file;
+    }
+
+    const bytesPerPage = file.size / pageCount;
+    let compressedFile;
+
+    if (bytesPerPage <= 300 * 1024) {
+      // Path A: Lightweight / Vector PDF -> lossless object stream compression
+      const bytes = await pdfDoc.save({ useObjectStreams: true });
+      compressedFile = new File([bytes], file.name, { type: 'application/pdf' });
+    } else {
+      // Path B: Heavy scanned / image-bloated PDF -> re-render at 2.0 scale + JPEG 0.82
+      if (!window.pdfjsLib) {
+        return file;
+      }
+
+      const pdfJsDoc = await window.pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise;
+      const rebuiltPdf = await window.PDFLib.PDFDocument.create();
+
+      try {
+        for (let i = 1; i <= pdfJsDoc.numPages; i++) {
+          onStatus?.(`Optimizing page ${i}/${pdfJsDoc.numPages}...`);
+          const page = await pdfJsDoc.getPage(i);
+          const originalViewport = page.getViewport({ scale: 1.0 });
+          const renderViewport = page.getViewport({ scale: 2.0 });
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.floor(renderViewport.width);
+          canvas.height = Math.floor(renderViewport.height);
+          const ctx = canvas.getContext('2d');
+
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+
+            const jpgDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            const jpgImage = await rebuiltPdf.embedJpg(jpgDataUrl);
+            const newPage = rebuiltPdf.addPage([originalViewport.width, originalViewport.height]);
+            newPage.drawImage(jpgImage, {
+              x: 0,
+              y: 0,
+              width: originalViewport.width,
+              height: originalViewport.height,
+            });
+          }
+
+          canvas.width = 0;
+          canvas.height = 0;
+          page.cleanup?.();
+        }
+      } finally {
+        await pdfJsDoc.destroy?.();
+      }
+
+      const bytes = await rebuiltPdf.save({ useObjectStreams: true });
+      compressedFile = new File([bytes], file.name, { type: 'application/pdf' });
+    }
+
+    // Safety guard: keep compressed version only if at least 10% smaller
+    if (compressedFile && compressedFile.size < file.size * 0.90) {
+      const savedPct = Math.round(((file.size - compressedFile.size) / file.size) * 100);
+      onStatus?.(`Saved ${savedPct}% (${formatBytes(file.size)} -> ${formatBytes(compressedFile.size)})`);
+      return compressedFile;
+    }
+
+    return file;
+  } catch (err) {
+    console.warn('[DIU Notes] PDF compression fallback to original file:', err);
+    return file;
+  }
+}
+
 async function handleUploadSubmit(event) {
   event.preventDefault();
   if (!canUpload()) {
@@ -1336,8 +1426,15 @@ async function handleUploadSubmit(event) {
         throw new Error(insertError.message);
       }
     } else {
-      // Path 2: PDF files (.pdf) -> Gatekeeper Worker -> Cloudflare R2 -> Supabase DB
-      setUploadStatus('Requesting upload slot from gatekeeper...', 'info');
+      // Path 2: PDF files (.pdf) -> Client-side compression -> Gatekeeper Worker -> Cloudflare R2 -> Supabase DB
+      const updateStatus = (msg) => setUploadStatus(msg, 'info');
+      const readyFile = await compressPdfFile(file, updateStatus);
+
+      if (readyFile.size < file.size) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
+
+      setUploadStatus('Uploading...', 'info');
       const workerRes = await fetch(WORKER_URL, {
         method: 'POST',
         headers: {
@@ -1345,8 +1442,8 @@ async function handleUploadSubmit(event) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          fileName: file.name,
-          fileSize: file.size,
+          fileName: readyFile.name,
+          fileSize: readyFile.size,
           department,
           year,
           semester,
@@ -1373,20 +1470,20 @@ async function handleUploadSubmit(event) {
         throw new Error('Invalid response from upload gatekeeper.');
       }
 
-      setUploadStatus('Uploading PDF binary to Cloudflare R2...', 'info');
+      setUploadStatus('Uploading...', 'info');
       const putRes = await fetch(uploadUrl, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/pdf',
         },
-        body: file,
+        body: readyFile,
       });
 
       if (!putRes.ok) {
         throw new Error(`Storage upload failed (${putRes.status} ${putRes.statusText}).`);
       }
 
-      setUploadStatus('Saving submission metadata...', 'info');
+      setUploadStatus('Saving...', 'info');
       const { error: insertError } = await supabase.from('submissions').insert({
         user_id: activeSession.user.id,
         title,
@@ -1394,7 +1491,7 @@ async function handleUploadSubmit(event) {
         description: description || null,
         file_type: 'pdf',
         r2_key: r2Key,
-        file_size_bytes: file.size,
+        file_size_bytes: readyFile.size,
         department,
         year,
         semester,
