@@ -62,6 +62,7 @@ const state = {
   submissions: [],
   pinnedSubmissions: [],
   leaderboardProfiles: [],
+  subjects: [],
   userUpvotes: new Set(),
   upvotingIds: new Set(),
   isLoadingData: true,
@@ -390,7 +391,7 @@ async function loadAllData() {
     renderLoadingSkeletons();
   }
 
-  const [submissionsRes, pinnedRes, profilesRes] = await Promise.all([
+  const [submissionsRes, pinnedRes, profilesRes, subjectsRes] = await Promise.all([
     supabase
       .from('submissions')
       .select('*, profiles!submissions_user_id_fkey(full_name, avatar_url)')
@@ -404,6 +405,10 @@ async function loadAllData() {
       .from('profiles')
       .select('*')
       .order('points', { ascending: false }),
+    supabase
+      .from('subjects')
+      .select('*')
+      .order('course_code', { ascending: true }),
   ]);
 
   state.isLoadingData = false;
@@ -458,14 +463,46 @@ async function loadAllData() {
     }
   }
 
+  if (subjectsRes.error) {
+    console.warn('[DIU Notes] Subjects query failed:', {
+      status: subjectsRes.status,
+      statusText: subjectsRes.statusText,
+      code: subjectsRes.error.code,
+      message: subjectsRes.error.message,
+      details: subjectsRes.error.details,
+      hint: subjectsRes.error.hint,
+    });
+    state.subjects = [];
+  } else {
+    state.subjects = subjectsRes.data || [];
+  }
+
   populateUploadDatalists();
   renderAllViews();
+}
+
+function getMatchingFixedSubjects(department, year, semester) {
+  const dept = (department || '').trim().toLowerCase();
+  const yr = (year || '').trim();
+  const sem = (semester || '').trim();
+  if (!dept || !yr || !sem) return [];
+
+  return state.subjects.filter((s) =>
+    (s.department || '').trim().toLowerCase() === dept &&
+    (s.year || '').trim() === yr &&
+    (s.semester || '').trim() === sem
+  );
 }
 
 function populateUploadDatalists() {
   const departments = new Set(DEFAULT_DEPARTMENTS);
   const subjects = new Set();
   const topics = new Set();
+
+  state.subjects.forEach((subj) => {
+    if (subj.department) departments.add(subj.department.trim());
+    if (subj.subject_name) subjects.add(subj.subject_name.trim());
+  });
 
   state.submissions.forEach((s) => {
     if (s.department) departments.add(s.department.trim());
@@ -741,13 +778,49 @@ function renderExplorer() {
     const level = HIERARCHY_LEVELS[depth];
     $('explorer-level-label').textContent = level.stepLabel;
 
-    // Group distinct folder values dynamically from public.submissions
+    // Group distinct folder values from public.submissions
     const groups = new Map();
     scopedSubmissions.forEach((sub) => {
       const folderVal = (sub[level.key] || 'Uncategorized').trim();
       if (!groups.has(folderVal)) groups.set(folderVal, []);
       groups.get(folderVal).push(sub);
     });
+
+    // Scope public.subjects to current path prefix (for depths 0..3: Department > Year > Semester > Subject)
+    const scopedFixedSubjects = state.subjects.filter((subj) => {
+      if (state.explorerPath.department && (subj.department || '').trim().toLowerCase() !== state.explorerPath.department.trim().toLowerCase()) {
+        return false;
+      }
+      if (state.explorerPath.year && (subj.year || '').trim() !== state.explorerPath.year) {
+        return false;
+      }
+      if (state.explorerPath.semester && (subj.semester || '').trim() !== state.explorerPath.semester) {
+        return false;
+      }
+      return true;
+    });
+
+    const fixedCourseCodeBySubject = new Map();
+
+    if (depth < 3) {
+      // Ensure departments/years/semesters defined in public.subjects are reachable even with 0 submissions
+      scopedFixedSubjects.forEach((subj) => {
+        const val = (subj[level.key] || '').trim();
+        if (val && !groups.has(val)) {
+          groups.set(val, []);
+        }
+      });
+    } else if (depth === 3) {
+      // At Department > Year > Semester, display all fixed subjects from public.subjects even with 0 files
+      scopedFixedSubjects.forEach((subj) => {
+        const subjName = (subj.subject_name || '').trim();
+        if (!subjName) return;
+        fixedCourseCodeBySubject.set(subjName, (subj.course_code || '').trim());
+        if (!groups.has(subjName)) {
+          groups.set(subjName, []);
+        }
+      });
+    }
 
     const sortedFolders = sortFolderNames(groups.keys(), level.key);
 
@@ -764,12 +837,23 @@ function renderExplorer() {
     const nextLevel = HIERARCHY_LEVELS[depth + 1];
     $('explorer-grid').innerHTML = sortedFolders
       .map((folderName) => {
-        const items = groups.get(folderName);
-        let subCountText = `${items.length} ${items.length === 1 ? 'file' : 'files'}`;
-        if (nextLevel) {
+        const items = groups.get(folderName) || [];
+        const fileCount = items.length;
+        const courseCode = fixedCourseCodeBySubject.get(folderName);
+
+        let subCountText = `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
+        if (depth === 3) {
+          subCountText = courseCode
+            ? `${escapeHtml(courseCode)}`
+            : `${fileCount} ${fileCount === 1 ? 'resource' : 'resources'}`;
+        } else if (nextLevel) {
           const distinctNext = new Set(items.map((x) => (x[nextLevel.key] || '').trim()).filter(Boolean));
-          subCountText = `${distinctNext.size} ${nextLevel.label.toLowerCase()}${distinctNext.size === 1 ? '' : 's'} &bull; ${items.length} ${items.length === 1 ? 'file' : 'files'}`;
+          subCountText = `${distinctNext.size} ${nextLevel.label.toLowerCase()}${distinctNext.size === 1 ? '' : 's'} &bull; ${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
         }
+
+        const badgeHtml = depth === 3
+          ? `<span class="resource-badge ${fileCount === 0 ? 'empty' : ''}">${fileCount} ${fileCount === 1 ? 'resource' : 'resources'}</span>`
+          : '';
 
         return `
           <button class="folder-card" type="button" data-folder-depth="${depth}" data-folder-name="${escapeHtml(folderName)}">
@@ -782,7 +866,10 @@ function renderExplorer() {
                 <div class="folder-meta">${subCountText}</div>
               </div>
             </div>
-            <svg class="folder-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            <div class="folder-card-right">
+              ${badgeHtml}
+              <svg class="folder-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
           </button>
         `;
       })
@@ -959,8 +1046,12 @@ function renderAdmin() {
   if (!isAdmin()) return;
 
   const isUploadsTab = state.adminTab === 'uploads';
+  const isUsersTab = state.adminTab === 'users';
+  const isSubjectsTab = state.adminTab === 'subjects';
+
   $('admin-panel-uploads').classList.toggle('hidden', !isUploadsTab);
-  $('admin-panel-users').classList.toggle('hidden', isUploadsTab);
+  $('admin-panel-users').classList.toggle('hidden', !isUsersTab);
+  $('admin-panel-subjects').classList.toggle('hidden', !isSubjectsTab);
 
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
     const active = btn.dataset.adminTab === state.adminTab;
@@ -998,7 +1089,7 @@ function renderAdmin() {
         })
         .join('');
     }
-  } else {
+  } else if (isUsersTab) {
     const uploadCounts = getUploadCountsByUser();
     $('admin-users-tbody').innerHTML = state.leaderboardProfiles
       .map((p) => {
@@ -1021,7 +1112,105 @@ function renderAdmin() {
         `;
       })
       .join('');
+  } else if (isSubjectsTab) {
+    if (state.subjects.length === 0) {
+      $('admin-subjects-tbody').innerHTML = `
+        <tr><td colspan="6" style="text-align:center; padding:32px; color:var(--text-muted);">No fixed subjects added yet. Use the form above to add one.</td></tr>
+      `;
+    } else {
+      const sortedSubjects = [...state.subjects].sort((a, b) => {
+        return (
+          (a.department || '').localeCompare(b.department || '') ||
+          YEAR_ORDER.indexOf(a.year) - YEAR_ORDER.indexOf(b.year) ||
+          SEMESTER_ORDER.indexOf(a.semester) - SEMESTER_ORDER.indexOf(b.semester) ||
+          (a.course_code || '').localeCompare(b.course_code || '')
+        );
+      });
+
+      $('admin-subjects-tbody').innerHTML = sortedSubjects
+        .map((subj) => `
+          <tr>
+            <td><strong>${escapeHtml(subj.course_code)}</strong></td>
+            <td>${escapeHtml(subj.subject_name)}</td>
+            <td>${escapeHtml(subj.department)}</td>
+            <td>${escapeHtml(subj.year)}</td>
+            <td>${escapeHtml(subj.semester)}</td>
+            <td class="actions-col">
+              <button class="mini-action-btn danger" type="button" data-action="delete-subject" data-id="${escapeHtml(subj.id)}">Delete</button>
+            </td>
+          </tr>
+        `)
+        .join('');
+    }
   }
+}
+
+async function handleAdminSubjectSubmit(event) {
+  event.preventDefault();
+  if (!isAdmin()) return;
+
+  const department = $('adm-sub-dept').value.trim().toUpperCase();
+  const year = $('adm-sub-year').value.trim();
+  const semester = $('adm-sub-semester').value.trim();
+  const courseCode = $('adm-sub-code').value.trim().toUpperCase();
+  const subjectName = $('adm-sub-name').value.trim();
+
+  const statusBox = $('adm-sub-status');
+  const submitBtn = $('adm-sub-submit-btn');
+  statusBox.className = 'status-box hidden';
+
+  if (!department || !year || !semester || !courseCode || !subjectName) {
+    statusBox.textContent = 'Please fill in all fields.';
+    statusBox.className = 'status-box error';
+    return;
+  }
+
+  submitBtn.disabled = true;
+  try {
+    const { error } = await supabase.from('subjects').insert({
+      department,
+      year,
+      semester,
+      course_code: courseCode,
+      subject_name: subjectName,
+    });
+
+    if (error) throw new Error(error.message);
+
+    $('admin-subject-form').reset();
+    showToast(`Added fixed subject ${courseCode}: ${subjectName}`, 'success');
+    await loadAllData();
+  } catch (err) {
+    statusBox.textContent = err.message || 'Failed to add fixed subject.';
+    statusBox.className = 'status-box error';
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+function requestDeleteSubject(subjectId) {
+  if (!isAdmin()) return;
+  const subj = state.subjects.find((s) => s.id === subjectId);
+  if (!subj) return;
+
+  openConfirmModal({
+    title: 'Delete Fixed Subject',
+    message: `Remove "${subj.course_code}: ${subj.subject_name}" from ${subj.department} (${subj.year} • ${subj.semester})?`,
+    confirmLabel: 'Delete Subject',
+    onConfirm: async () => {
+      const { error } = await supabase
+        .from('subjects')
+        .delete()
+        .eq('id', subjectId);
+
+      if (error) {
+        showToast(`Failed to delete subject: ${error.message}`, 'error');
+        return;
+      }
+      showToast('Fixed subject removed.', 'success');
+      await loadAllData();
+    },
+  });
 }
 
 function renderAllViews() {
@@ -1033,6 +1222,47 @@ function renderAllViews() {
 }
 
 // ==================== DUAL UPLOAD PIPELINE ====================
+function updateUploadSubjectDropdown(preselectSubjectName = null) {
+  const selectEl = $('up-subject');
+  const department = $('up-department').value.trim();
+  const year = $('up-year').value.trim();
+  const semester = $('up-semester').value.trim();
+
+  if (!department || !year || !semester) {
+    selectEl.innerHTML = '<option value="">Select Department, Year &amp; Semester first</option>';
+    selectEl.disabled = true;
+    return;
+  }
+
+  const matching = getMatchingFixedSubjects(department, year, semester);
+  if (matching.length === 0) {
+    selectEl.innerHTML = '<option value="">No fixed subjects added for this semester yet</option>';
+    selectEl.disabled = true;
+    return;
+  }
+
+  const sorted = [...matching].sort((a, b) =>
+    (a.course_code || '').localeCompare(b.course_code || '')
+  );
+
+  selectEl.disabled = false;
+  selectEl.innerHTML = [
+    '<option value="">Select Subject</option>',
+    ...sorted.map((subj) =>
+      `<option value="${escapeHtml(subj.id)}">${escapeHtml(subj.course_code)}: ${escapeHtml(subj.subject_name)}</option>`
+    ),
+  ].join('');
+
+  if (preselectSubjectName) {
+    const match = sorted.find(
+      (s) => (s.subject_name || '').trim().toLowerCase() === preselectSubjectName.trim().toLowerCase()
+    );
+    if (match) {
+      selectEl.value = match.id;
+    }
+  }
+}
+
 function openUploadModal() {
   if (!canUpload()) {
     showToast('Uploading requires signing in with a @diu.edu.bd email address.', 'error');
@@ -1044,16 +1274,19 @@ function openUploadModal() {
   statusBox.className = 'status-box hidden';
   statusBox.textContent = '';
 
+  let preselectSubject = null;
+
   // Pre-fill hierarchy fields if user is browsing inside Folder Explorer
   if (state.currentView === 'explorer') {
     if (state.explorerPath.department) $('up-department').value = state.explorerPath.department;
     if (state.explorerPath.year) $('up-year').value = state.explorerPath.year;
     if (state.explorerPath.semester) $('up-semester').value = state.explorerPath.semester;
-    if (state.explorerPath.subject) $('up-subject').value = state.explorerPath.subject;
+    if (state.explorerPath.subject) preselectSubject = state.explorerPath.subject;
     if (state.explorerPath.exam_type) $('up-exam-type').value = state.explorerPath.exam_type;
     if (state.explorerPath.topic) $('up-topic').value = state.explorerPath.topic;
   }
 
+  updateUploadSubjectDropdown(preselectSubject);
   openModal('upload-modal');
 }
 
@@ -1073,10 +1306,16 @@ async function handleUploadSubmit(event) {
   const department = $('up-department').value.trim();
   const year = $('up-year').value.trim();
   const semester = $('up-semester').value.trim();
-  const subject = $('up-subject').value.trim();
+  const selectedSubjectId = $('up-subject').value;
+  const selectedSubject = state.subjects.find((s) => s.id === selectedSubjectId);
+  if (!selectedSubject) {
+    setUploadStatus('Please select a fixed subject for this semester.', 'error');
+    return;
+  }
+  const subject = selectedSubject.subject_name.trim();
   const examType = $('up-exam-type').value.trim();
   const topic = $('up-topic').value.trim();
-  const courseCode = $('up-course-code').value.trim();
+  const courseCode = (selectedSubject.course_code || '').trim();
   const title = $('up-title').value.trim();
   const description = $('up-description').value.trim();
   const file = $('up-file').files?.[0];
@@ -1594,6 +1833,7 @@ function setupEventListeners() {
       else if (action === 'pin') togglePinSubmission(id);
       else if (action === 'delete') requestDeleteSubmission(id);
       else if (action === 'edit') openEditModal(id);
+      else if (action === 'delete-subject') requestDeleteSubject(id);
     }
   });
 
@@ -1732,9 +1972,17 @@ function setupEventListeners() {
     }
   });
 
+  // Cascading Upload Subject dropdown
+  const refreshSubjectSelect = () => updateUploadSubjectDropdown();
+  $('up-department').addEventListener('input', refreshSubjectSelect);
+  $('up-department').addEventListener('change', refreshSubjectSelect);
+  $('up-year').addEventListener('change', refreshSubjectSelect);
+  $('up-semester').addEventListener('change', refreshSubjectSelect);
+
   // Forms
   $('upload-form').addEventListener('submit', handleUploadSubmit);
   $('edit-form').addEventListener('submit', handleEditSubmit);
+  $('admin-subject-form').addEventListener('submit', handleAdminSubjectSubmit);
 
   // Viewer actions
   $('viewer-upvote-btn').addEventListener('click', () => {

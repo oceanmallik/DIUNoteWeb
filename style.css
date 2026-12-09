@@ -1119,6 +1119,38 @@ button, input, select, textarea {
   flex-shrink: 0;
 }
 
+.folder-card-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.resource-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.resource-badge.empty {
+  background: var(--bg-surface-alt);
+  color: var(--text-muted);
+}
+
+.admin-subject-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-xs);
+}
+
 /* ==================== LEADERBOARD ==================== */
 .podium-grid {
   display: grid;

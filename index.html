@@ -356,6 +356,7 @@
         <div class="admin-tab-switch" role="tablist">
           <button class="pill active" type="button" data-admin-tab="uploads" role="tab" aria-selected="true">Recent Uploads</button>
           <button class="pill" type="button" data-admin-tab="users" role="tab" aria-selected="false">User Roles</button>
+          <button class="pill" type="button" data-admin-tab="subjects" role="tab" aria-selected="false">Manage Fixed Subjects</button>
         </div>
       </div>
 
@@ -392,6 +393,76 @@
             </thead>
             <tbody id="admin-users-tbody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <div id="admin-panel-subjects" class="hidden">
+        <div class="admin-subject-card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">Manage Fixed Subjects</h2>
+              <p class="section-desc">Add official DIU courses so they appear in the Upload dropdown and Folder Explorer.</p>
+            </div>
+          </div>
+          <form id="admin-subject-form" class="form-grid">
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="adm-sub-dept">Department <span class="req">*</span></label>
+                <input id="adm-sub-dept" type="text" list="list-departments" placeholder="e.g. SWE" required />
+              </div>
+              <div class="form-group">
+                <label for="adm-sub-year">Year <span class="req">*</span></label>
+                <select id="adm-sub-year" required>
+                  <option value="">Select Year</option>
+                  <option value="1st Year">1st Year</option>
+                  <option value="2nd Year">2nd Year</option>
+                  <option value="3rd Year">3rd Year</option>
+                  <option value="4th Year">4th Year</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="adm-sub-semester">Semester <span class="req">*</span></label>
+                <select id="adm-sub-semester" required>
+                  <option value="">Select Semester</option>
+                  <option value="1st Semester">1st Semester</option>
+                  <option value="2nd Semester">2nd Semester</option>
+                  <option value="3rd Semester">3rd Semester</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="adm-sub-code">Course Code <span class="req">*</span></label>
+                <input id="adm-sub-code" type="text" placeholder="e.g. SWE 211" required />
+              </div>
+              <div class="form-group">
+                <label for="adm-sub-name">Subject Name <span class="req">*</span></label>
+                <input id="adm-sub-name" type="text" placeholder="e.g. Algorithms" required />
+              </div>
+              <div class="form-group" style="justify-content: flex-end;">
+                <button id="adm-sub-submit-btn" class="btn btn-primary" type="submit">Add Fixed Subject</button>
+              </div>
+            </div>
+            <div id="adm-sub-status" class="status-box hidden" role="alert"></div>
+          </form>
+        </div>
+
+        <div class="table-card">
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Course Code</th>
+                  <th>Subject Name</th>
+                  <th>Department</th>
+                  <th>Year</th>
+                  <th>Semester</th>
+                  <th class="actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admin-subjects-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -450,8 +521,9 @@
         <div class="form-row-3">
           <div class="form-group">
             <label for="up-subject">Subject <span class="req">*</span></label>
-            <input id="up-subject" name="subject" type="text" list="list-subjects" placeholder="e.g. Data Structures" required />
-            <datalist id="list-subjects"></datalist>
+            <select id="up-subject" name="subject" required disabled>
+              <option value="">Select Department, Year &amp; Semester first</option>
+            </select>
           </div>
           <div class="form-group">
             <label for="up-exam-type">Exam Type <span class="req">*</span></label>
@@ -470,15 +542,9 @@
 
         <div class="form-section-label">2. Resource Details</div>
 
-        <div class="form-row-2">
-          <div class="form-group">
-            <label for="up-course-code">Course Code <span class="req">*</span></label>
-            <input id="up-course-code" name="course_code" type="text" placeholder="e.g. SWE 213" required />
-          </div>
-          <div class="form-group">
-            <label for="up-title">Title <span class="req">*</span></label>
-            <input id="up-title" name="title" type="text" placeholder="e.g. AVL Tree Insertion &amp; Rotation Guide" required />
-          </div>
+        <div class="form-group">
+          <label for="up-title">Title <span class="req">*</span></label>
+          <input id="up-title" name="title" type="text" placeholder="e.g. AVL Tree Insertion &amp; Rotation Guide" required />
         </div>
 
         <div class="form-group">
@@ -550,6 +616,7 @@
           <div class="form-group">
             <label for="edit-subject">Subject <span class="req">*</span></label>
             <input id="edit-subject" type="text" list="list-subjects" required />
+            <datalist id="list-subjects"></datalist>
           </div>
           <div class="form-group">
             <label for="edit-exam-type">Exam Type <span class="req">*</span></label>
