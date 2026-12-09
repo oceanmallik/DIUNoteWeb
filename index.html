@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DIU Notes — Academic Notes &amp; Code Repository</title>
+  <meta name="description" content="Daffodil International University student-driven academic notes, exam guides, and lab code repository." />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Highlight.js Themes (Light & Dark) -->
+  <link id="hljs-light-theme" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" />
+  <link id="hljs-dark-theme" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" disabled />
+
+  <!-- App Stylesheet -->
+  <link rel="stylesheet" href="./style.css" />
+
+  <!-- Supabase JS v2 & Highlight.js Official CDNs -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+</head>
+<body>
+  <!-- Top Navigation Bar -->
+  <header class="navbar">
+    <div class="navbar-inner container">
+      <div class="navbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Open navigation menu" aria-expanded="false">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+
+        <a href="#dashboard" class="brand" data-nav="dashboard">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M8 7h8"/><path d="M8 11h6"/></svg>
+          </span>
+          <span class="brand-text">
+            <strong>DIU Notes</strong>
+            <span class="brand-sub">Academic Hub</span>
+          </span>
+        </a>
+
+        <nav class="desktop-nav" aria-label="Primary Navigation">
+          <button class="nav-link active" type="button" data-nav="dashboard">Dashboard</button>
+          <button class="nav-link" type="button" data-nav="explorer">Browse Folders</button>
+          <button class="nav-link" type="button" data-nav="leaderboard">Leaderboard</button>
+          <button id="nav-profile-btn" class="nav-link hidden" type="button" data-nav="profile">Profile</button>
+          <button id="nav-admin-btn" class="nav-link hidden" type="button" data-nav="admin">Admin</button>
+        </nav>
+      </div>
+
+      <div class="navbar-right">
+        <button id="theme-toggle-btn" class="icon-btn" type="button" aria-label="Toggle dark or light theme" title="Toggle theme">
+          <svg id="icon-sun" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg id="icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <button id="open-upload-btn" class="btn btn-primary hidden" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="btn-label">Upload Note / Code</span>
+        </button>
+
+        <button id="auth-signin-btn" class="btn btn-outline" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97Z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/></svg>
+          <span>Sign in</span>
+        </button>
+
+        <div id="user-menu-wrapper" class="user-menu-wrapper hidden">
+          <button id="user-pill-btn" class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <img id="navbar-avatar" class="avatar-sm" src="" alt="" />
+            <span id="navbar-username" class="user-pill-name">Account</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="user-dropdown" class="dropdown-menu hidden" role="menu">
+            <div class="dropdown-header">
+              <div id="dropdown-fullname" class="dropdown-name">User</div>
+              <div id="dropdown-email" class="dropdown-email">user@example.com</div>
+            </div>
+            <button class="dropdown-item" type="button" data-nav="profile">My Profile &amp; Uploads</button>
+            <button id="dropdown-admin-btn" class="dropdown-item hidden" type="button" data-nav="admin">Admin Panel</button>
+            <div class="dropdown-divider"></div>
+            <button id="auth-signout-btn" class="dropdown-item danger" type="button">Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Navigation Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="mobile-drawer" class="mobile-drawer" aria-label="Mobile Navigation" aria-hidden="true">
+    <div class="drawer-header">
+      <span class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+        </span>
+        <span class="brand-text"><strong>DIU Notes</strong></span>
+      </span>
+      <button id="close-drawer-btn" class="icon-btn" type="button" aria-label="Close navigation menu">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <nav class="drawer-nav">
+      <button class="drawer-link active" type="button" data-nav="dashboard">Dashboard</button>
+      <button class="drawer-link" type="button" data-nav="explorer">Browse Folders</button>
+      <button class="drawer-link" type="button" data-nav="leaderboard">Leaderboard</button>
+      <button id="drawer-profile-btn" class="drawer-link hidden" type="button" data-nav="profile">Profile</button>
+      <button id="drawer-admin-btn" class="drawer-link hidden" type="button" data-nav="admin">Admin Panel</button>
+    </nav>
+    <div class="drawer-footer">
+      <button id="drawer-upload-btn" class="btn btn-primary full-width hidden" type="button">Upload Note / Code</button>
+      <button id="drawer-signin-btn" class="btn btn-outline full-width" type="button">Sign in with Google</button>
+      <button id="drawer-signout-btn" class="btn btn-ghost full-width hidden" type="button">Sign out</button>
+    </div>
+  </aside>
+
+  <!-- Non-DIU Domain Gatekeeping Banner -->
+  <div id="domain-banner" class="domain-banner hidden" role="status">
+    <div class="container domain-banner-inner">
+      <div class="domain-banner-content">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <p>
+          Browsing, viewing PDFs, and copying code is open to everyone, while uploading requires a <strong>@diu.edu.bd</strong> email address.
+        </p>
+      </div>
+      <button id="dismiss-banner-btn" class="icon-btn-sm" type="button" aria-label="Dismiss notice">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="main-content container">
+
+    <!-- ==================== DASHBOARD VIEW ==================== -->
+    <section id="view-dashboard" class="view active" aria-labelledby="dashboard-heading">
+      <div class="hero-card">
+        <div class="hero-text">
+          <span class="hero-badge">Daffodil International University</span>
+          <h1 id="dashboard-heading">Shared Notes, Past Guides &amp; Lab Code</h1>
+          <p class="hero-subtitle">
+            Browse curated PDFs and syntax-highlighted C, C++, Python, and SQL lab solutions organized by department, semester, and exam term.
+          </p>
+        </div>
+        <div class="hero-stats">
+          <div class="stat-chip">
+            <span id="stat-total-files" class="stat-num">0</span>
+            <span class="stat-label">Resources</span>
+          </div>
+          <div class="stat-chip">
+            <span id="stat-pinned-files" class="stat-num">0</span>
+            <span class="stat-label">Pinned Guides</span>
+          </div>
+          <div class="stat-chip">
+            <span id="stat-contributors" class="stat-num">0</span>
+            <span class="stat-label">Contributors</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Global Search & Quick Filter Pills -->
+      <div class="filter-toolbar">
+        <div class="search-box">
+          <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="global-search-input" type="search" placeholder="Search by title, course code (e.g. SWE 213), subject, or topic..." autocomplete="off" />
+          <button id="clear-search-btn" class="icon-btn-sm hidden" type="button" aria-label="Clear search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="filter-pills" id="file-type-pills" role="group" aria-label="Filter by file type">
+          <button class="pill active" type="button" data-type="all">All</button>
+          <button class="pill" type="button" data-type="pdf">PDF</button>
+          <button class="pill" type="button" data-type="c">C</button>
+          <button class="pill" type="button" data-type="cpp">C++</button>
+          <button class="pill" type="button" data-type="py">Python</button>
+          <button class="pill" type="button" data-type="sql">SQL</button>
+        </div>
+      </div>
+
+      <!-- Pinned Notes & Exam Guides -->
+      <div class="section-block" id="pinned-section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+              Pinned Notes &amp; Exam Guides
+            </h2>
+            <p class="section-desc">Curated essential guides recommended for Midterm and Final preparation.</p>
+          </div>
+        </div>
+        <div id="pinned-grid" class="cards-grid"></div>
+      </div>
+
+      <!-- Search Results / Recent Notes -->
+      <div class="section-block" id="dashboard-feed-section">
+        <div class="section-header">
+          <div>
+            <h2 id="feed-section-title" class="section-title">Recent Notes &amp; Code</h2>
+            <p id="feed-section-desc" class="section-desc">Latest academic materials uploaded by DIU students.</p>
+          </div>
+          <button class="btn btn-outline btn-sm" type="button" data-nav="explorer">
+            Browse Folder Tree
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+        <div id="dashboard-feed-grid" class="cards-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== FOLDER EXPLORER VIEW ==================== -->
+    <section id="view-explorer" class="view hidden" aria-labelledby="explorer-heading">
+      <div class="view-header">
+        <div>
+          <h1 id="explorer-heading">Academic Folder Explorer</h1>
+          <p class="section-desc">Navigate through Department &rarr; Year &rarr; Semester &rarr; Subject &rarr; Exam Type &rarr; Topic.</p>
+        </div>
+        <div class="explorer-header-actions">
+          <button id="explorer-back-btn" class="btn btn-outline btn-sm hidden" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            Back
+          </button>
+          <button id="explorer-reset-btn" class="btn btn-ghost btn-sm hidden" type="button">Reset to Root</button>
+        </div>
+      </div>
+
+      <!-- Breadcrumb Bar -->
+      <nav class="breadcrumb-bar" aria-label="Folder Breadcrumb">
+        <ol id="explorer-breadcrumb" class="breadcrumb-list"></ol>
+      </nav>
+
+      <!-- Explorer Level Meta & Quick Filter (shown at files level or global) -->
+      <div class="explorer-subbar">
+        <span id="explorer-level-label" class="level-badge">Level 1 of 6 &bull; Select Department</span>
+        <div class="filter-pills compact hidden" id="explorer-type-pills" role="group" aria-label="Filter files by type">
+          <button class="pill active" type="button" data-type="all">All</button>
+          <button class="pill" type="button" data-type="pdf">PDF</button>
+          <button class="pill" type="button" data-type="c">C</button>
+          <button class="pill" type="button" data-type="cpp">C++</button>
+          <button class="pill" type="button" data-type="py">Python</button>
+          <button class="pill" type="button" data-type="sql">SQL</button>
+        </div>
+      </div>
+
+      <div id="explorer-grid" class="cards-grid"></div>
+    </section>
+
+    <!-- ==================== LEADERBOARD VIEW ==================== -->
+    <section id="view-leaderboard" class="view hidden" aria-labelledby="leaderboard-heading">
+      <div class="view-header">
+        <div>
+          <h1 id="leaderboard-heading">Community Leaderboard</h1>
+          <p class="section-desc">Top DIU contributors ranked by community points and shared study resources.</p>
+        </div>
+      </div>
+
+      <div id="leaderboard-podium" class="podium-grid"></div>
+
+      <div class="table-card">
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Contributor</th>
+                <th>Role</th>
+                <th class="num-col">Uploads</th>
+                <th class="num-col">Points</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PROFILE VIEW ==================== -->
+    <section id="view-profile" class="view hidden" aria-labelledby="profile-heading">
+      <div class="profile-layout">
+        <div class="profile-summary-card">
+          <div class="profile-identity">
+            <img id="profile-avatar" class="avatar-lg" src="" alt="Profile avatar" />
+            <div>
+              <div class="profile-name-row">
+                <h1 id="profile-name">Student Name</h1>
+                <span id="profile-role-badge" class="role-badge">user</span>
+              </div>
+              <p id="profile-email" class="profile-email">email@diu.edu.bd</p>
+              <div class="profile-points-chip">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <strong id="profile-points">0</strong> points
+              </div>
+            </div>
+          </div>
+
+          <div class="quota-box">
+            <div class="quota-header">
+              <h3>Upload Quota</h3>
+              <span id="quota-admin-badge" class="quota-unlimited hidden">Unlimited (Admin)</span>
+            </div>
+            <div id="quota-bars" class="quota-bars">
+              <div class="quota-item">
+                <div class="quota-label-row">
+                  <span>Last 24 Hours</span>
+                  <strong id="quota-daily-text">0 / 5 uploads used in last 24h</strong>
+                </div>
+                <div class="progress-track"><div id="quota-daily-bar" class="progress-fill" style="width: 0%"></div></div>
+              </div>
+              <div class="quota-item">
+                <div class="quota-label-row">
+                  <span>Lifetime Account</span>
+                  <strong id="quota-total-text">0 / 50 total uploads</strong>
+                </div>
+                <div class="progress-track"><div id="quota-total-bar" class="progress-fill secondary" style="width: 0%"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-header">
+            <div>
+              <h2 id="profile-heading" class="section-title">My Submissions</h2>
+              <p class="section-desc">Edit metadata or remove resources you have uploaded.</p>
+            </div>
+            <button id="profile-upload-btn" class="btn btn-primary btn-sm hidden" type="button">+ New Upload</button>
+          </div>
+          <div class="table-card">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Title &amp; Course</th>
+                    <th>Folder Path</th>
+                    <th>Type</th>
+                    <th class="num-col">Upvotes</th>
+                    <th>Uploaded</th>
+                    <th class="actions-col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="profile-submissions-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ADMIN VIEW ==================== -->
+    <section id="view-admin" class="view hidden" aria-labelledby="admin-heading">
+      <div class="view-header">
+        <div>
+          <h1 id="admin-heading">Admin Control Panel</h1>
+          <p class="section-desc">Moderate platform submissions, pin exam guides, and manage user roles.</p>
+        </div>
+        <div class="admin-tab-switch" role="tablist">
+          <button class="pill active" type="button" data-admin-tab="uploads" role="tab" aria-selected="true">Recent Uploads</button>
+          <button class="pill" type="button" data-admin-tab="users" role="tab" aria-selected="false">User Roles</button>
+        </div>
+      </div>
+
+      <div id="admin-panel-uploads" class="table-card">
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Title</th>
+                <th>Author</th>
+                <th>Hierarchy</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th class="actions-col">Admin Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-uploads-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="admin-panel-users" class="table-card hidden">
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th class="num-col">Uploads</th>
+                <th class="num-col">Points</th>
+                <th>Joined</th>
+              </tr>
+            </thead>
+            <tbody id="admin-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== UPLOAD MODAL ==================== -->
+  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+    <div class="modal-backdrop" data-close-modal="upload-modal"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="upload-modal-title">Upload Note or Code</h2>
+          <p class="modal-subtitle">PDFs upload securely to R2 CDN; code files (.c, .cpp, .py, .sql) up to 200 KB are stored directly for instant syntax highlighting.</p>
+        </div>
+        <button class="icon-btn" type="button" data-close-modal="upload-modal" aria-label="Close upload modal">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <form id="upload-form" class="modal-body form-grid">
+        <div class="form-section-label">1. Folder Hierarchy</div>
+
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="up-department">Department <span class="req">*</span></label>
+            <input id="up-department" name="department" type="text" list="list-departments" placeholder="e.g. SWE" required />
+            <datalist id="list-departments">
+              <option value="SWE"></option>
+              <option value="CSE"></option>
+              <option value="EEE"></option>
+              <option value="BBA"></option>
+            </datalist>
+          </div>
+          <div class="form-group">
+            <label for="up-year">Year <span class="req">*</span></label>
+            <select id="up-year" name="year" required>
+              <option value="">Select Year</option>
+              <option value="1st Year">1st Year</option>
+              <option value="2nd Year">2nd Year</option>
+              <option value="3rd Year">3rd Year</option>
+              <option value="4th Year">4th Year</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="up-semester">Semester <span class="req">*</span></label>
+            <select id="up-semester" name="semester" required>
+              <option value="">Select Semester</option>
+              <option value="Spring">Spring</option>
+              <option value="Summer">Summer</option>
+              <option value="Fall">Fall</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="up-subject">Subject <span class="req">*</span></label>
+            <input id="up-subject" name="subject" type="text" list="list-subjects" placeholder="e.g. Data Structures" required />
+            <datalist id="list-subjects"></datalist>
+          </div>
+          <div class="form-group">
+            <label for="up-exam-type">Exam Type <span class="req">*</span></label>
+            <select id="up-exam-type" name="exam_type" required>
+              <option value="">Select Exam Type</option>
+              <option value="Midterm">Midterm</option>
+              <option value="Final">Final</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="up-topic">Topic <span class="req">*</span></label>
+            <input id="up-topic" name="topic" type="text" list="list-topics" placeholder="e.g. Binary Trees" required />
+            <datalist id="list-topics"></datalist>
+          </div>
+        </div>
+
+        <div class="form-section-label">2. Resource Details</div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="up-course-code">Course Code <span class="req">*</span></label>
+            <input id="up-course-code" name="course_code" type="text" placeholder="e.g. SWE 213" required />
+          </div>
+          <div class="form-group">
+            <label for="up-title">Title <span class="req">*</span></label>
+            <input id="up-title" name="title" type="text" placeholder="e.g. AVL Tree Insertion &amp; Rotation Guide" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="up-description">Description</label>
+          <textarea id="up-description" name="description" rows="2" placeholder="Brief summary of what this note or code covers..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="up-file">Select File (.pdf, .c, .cpp, .py, .sql) <span class="req">*</span></label>
+          <div id="file-dropzone" class="file-dropzone">
+            <input id="up-file" name="file" type="file" accept=".pdf,.c,.cpp,.py,.sql" required />
+            <div class="dropzone-content">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <p id="selected-file-label"><strong>Click to browse</strong> or drag &amp; drop a file here</p>
+              <span class="dropzone-hint">Accepted: .pdf (R2 Storage) &bull; .c, .cpp, .py, .sql (Max 200 KB)</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="upload-status-box" class="status-box hidden" role="alert"></div>
+
+        <div class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-modal="upload-modal">Cancel</button>
+          <button id="upload-submit-btn" class="btn btn-primary" type="submit">Upload Resource</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== EDIT METADATA MODAL ==================== -->
+  <div id="edit-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-backdrop" data-close-modal="edit-modal"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="edit-modal-title">Edit Submission Metadata</h2>
+          <p class="modal-subtitle">Update folder placement, title, course code, or description.</p>
+        </div>
+        <button class="icon-btn" type="button" data-close-modal="edit-modal" aria-label="Close edit modal">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="edit-form" class="modal-body form-grid">
+        <input id="edit-id" type="hidden" />
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="edit-department">Department <span class="req">*</span></label>
+            <input id="edit-department" type="text" list="list-departments" required />
+          </div>
+          <div class="form-group">
+            <label for="edit-year">Year <span class="req">*</span></label>
+            <select id="edit-year" required>
+              <option value="1st Year">1st Year</option>
+              <option value="2nd Year">2nd Year</option>
+              <option value="3rd Year">3rd Year</option>
+              <option value="4th Year">4th Year</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-semester">Semester <span class="req">*</span></label>
+            <select id="edit-semester" required>
+              <option value="Spring">Spring</option>
+              <option value="Summer">Summer</option>
+              <option value="Fall">Fall</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="edit-subject">Subject <span class="req">*</span></label>
+            <input id="edit-subject" type="text" list="list-subjects" required />
+          </div>
+          <div class="form-group">
+            <label for="edit-exam-type">Exam Type <span class="req">*</span></label>
+            <select id="edit-exam-type" required>
+              <option value="Midterm">Midterm</option>
+              <option value="Final">Final</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-topic">Topic <span class="req">*</span></label>
+            <input id="edit-topic" type="text" list="list-topics" required />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="edit-course-code">Course Code <span class="req">*</span></label>
+            <input id="edit-course-code" type="text" required />
+          </div>
+          <div class="form-group">
+            <label for="edit-title">Title <span class="req">*</span></label>
+            <input id="edit-title" type="text" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="edit-description">Description</label>
+          <textarea id="edit-description" rows="2"></textarea>
+        </div>
+        <div id="edit-status-box" class="status-box hidden" role="alert"></div>
+        <div class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-modal="edit-modal">Cancel</button>
+          <button id="edit-submit-btn" class="btn btn-primary" type="submit">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== FILE / CODE VIEWER MODAL ==================== -->
+  <div id="viewer-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
+    <div class="modal-backdrop" data-close-modal="viewer-modal"></div>
+    <div class="modal-dialog modal-xl">
+      <div class="modal-header viewer-header">
+        <div class="viewer-meta">
+          <div class="viewer-badges">
+            <span id="viewer-type-badge" class="type-badge">PDF</span>
+            <span id="viewer-course-badge" class="course-pill">SWE 213</span>
+            <span id="viewer-exam-badge" class="exam-pill">Midterm</span>
+            <span id="viewer-pinned-badge" class="pinned-pill hidden">Pinned</span>
+          </div>
+          <h2 id="viewer-title">Resource Title</h2>
+          <p id="viewer-hierarchy" class="viewer-hierarchy"></p>
+        </div>
+        <div class="viewer-header-actions">
+          <button id="viewer-upvote-btn" class="upvote-btn" type="button" aria-label="Toggle upvote">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 15 12 9 6 15"/></svg>
+            <span id="viewer-upvote-count">0</span>
+          </button>
+          <button class="icon-btn" type="button" data-close-modal="viewer-modal" aria-label="Close viewer">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-body viewer-body">
+        <div class="viewer-info-bar">
+          <div class="viewer-author">
+            <span id="viewer-author-name">Contributor</span> &bull;
+            <span id="viewer-date">Date</span> &bull;
+            <span id="viewer-size">0 KB</span>
+          </div>
+          <div class="viewer-tools">
+            <!-- PDF Actions -->
+            <a id="viewer-pdf-open-btn" class="btn btn-primary btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Open / Download PDF
+            </a>
+            <!-- Code Actions -->
+            <button id="viewer-copy-btn" class="btn btn-primary btn-sm hidden" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Copy Code</span>
+            </button>
+            <button id="viewer-download-code-btn" class="btn btn-outline btn-sm hidden" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download Raw File
+            </button>
+          </div>
+        </div>
+
+        <p id="viewer-description" class="viewer-description hidden"></p>
+
+        <!-- PDF Container -->
+        <div id="viewer-pdf-container" class="pdf-viewer-frame hidden">
+          <iframe id="viewer-pdf-iframe" title="PDF Preview" loading="lazy"></iframe>
+        </div>
+
+        <!-- Code Container -->
+        <div id="viewer-code-container" class="code-viewer-box hidden">
+          <div class="code-scroll-area">
+            <div id="viewer-line-numbers" class="code-line-numbers" aria-hidden="true"></div>
+            <pre class="code-pre"><code id="viewer-code-block"></code></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CONFIRMATION MODAL ==================== -->
+  <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-backdrop" data-close-modal="confirm-modal"></div>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h2 id="confirm-title">Confirm Action</h2>
+        <button class="icon-btn" type="button" data-close-modal="confirm-modal" aria-label="Close confirmation">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message">Are you sure you want to proceed?</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" type="button" data-close-modal="confirm-modal">Cancel</button>
+        <button id="confirm-accept-btn" class="btn btn-danger" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>DIU Notes &mdash; Open Academic Resource Hub for Daffodil International University</span>
+      <span>Built with Vanilla HTML5, CSS3 &amp; ES6+</span>
+    </div>
+  </footer>
+
+  <!-- Main ES6 Application Module -->
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

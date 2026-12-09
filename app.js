@@ -1,0 +1,1811 @@
+import { SUPABASE_URL, SUPABASE_ANON_KEY, WORKER_URL, R2_PUBLIC_URL } from './config.js';
+
+// Validate and log Supabase configuration status (masking key to first 15 chars)
+const cleanSupabaseUrl = typeof SUPABASE_URL === 'string' ? SUPABASE_URL.trim().replace(/\/+$/, '') : '';
+const cleanSupabaseKey = typeof SUPABASE_ANON_KEY === 'string' ? SUPABASE_ANON_KEY.trim() : '';
+const keyPrefix = cleanSupabaseKey ? `${cleanSupabaseKey.slice(0, 15)}...` : '(missing)';
+const isClientKeyFormat = cleanSupabaseKey.startsWith('sb_publishable_') || cleanSupabaseKey.startsWith('eyJ');
+const isSecretKey = cleanSupabaseKey.startsWith('sb_secret_');
+const hasSupabaseCdn = Boolean(window.supabase && typeof window.supabase.createClient === 'function');
+
+console.info('[DIU Notes] Supabase config check:', {
+  urlLoaded: Boolean(cleanSupabaseUrl),
+  url: cleanSupabaseUrl || '(missing)',
+  keyLoaded: Boolean(cleanSupabaseKey),
+  keyPreview: keyPrefix,
+  keyLength: cleanSupabaseKey.length,
+  validClientKeyFormat: isClientKeyFormat && !isSecretKey,
+  cdnLoaded: hasSupabaseCdn,
+});
+
+if (!cleanSupabaseUrl || !cleanSupabaseKey) {
+  console.error('[DIU Notes] Missing SUPABASE_URL or SUPABASE_ANON_KEY in config.js');
+} else if (isSecretKey) {
+  console.error('[DIU Notes] Security error: sb_secret_ keys must never be used in frontend config.js');
+} else if (!isClientKeyFormat) {
+  console.warn('[DIU Notes] Unexpected SUPABASE_ANON_KEY format; expected sb_publishable_... or eyJ...');
+}
+
+if (!hasSupabaseCdn) {
+  console.error('[DIU Notes] Supabase JS v2 CDN failed to load before app.js');
+}
+
+// Initialize Supabase JS v2 client from CDN global (URL first, anon/publishable key second)
+const supabase = window.supabase.createClient(cleanSupabaseUrl, cleanSupabaseKey);
+
+// ==================== CONSTANTS ====================
+const ALLOWED_EXTENSIONS = ['pdf', 'c', 'cpp', 'py', 'sql'];
+const CODE_EXTENSIONS = ['c', 'cpp', 'py', 'sql'];
+const MAX_CODE_BYTES = 200 * 1024; // 200 KB
+const DAILY_UPLOAD_LIMIT = 5;
+const TOTAL_UPLOAD_LIMIT = 50;
+
+const DEFAULT_DEPARTMENTS = ['SWE', 'CSE', 'EEE', 'BBA'];
+const YEAR_ORDER = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+const SEMESTER_ORDER = ['Spring', 'Summer', 'Fall'];
+const EXAM_ORDER = ['Midterm', 'Final'];
+
+const HIERARCHY_LEVELS = [
+  { key: 'department', label: 'Department', stepLabel: 'Level 1 of 6 • Select Department' },
+  { key: 'year', label: 'Year', stepLabel: 'Level 2 of 6 • Select Year' },
+  { key: 'semester', label: 'Semester', stepLabel: 'Level 3 of 6 • Select Semester' },
+  { key: 'subject', label: 'Subject', stepLabel: 'Level 4 of 6 • Select Subject' },
+  { key: 'exam_type', label: 'Exam Type', stepLabel: 'Level 5 of 6 • Select Midterm / Final' },
+  { key: 'topic', label: 'Topic', stepLabel: 'Level 6 of 6 • Select Topic' },
+];
+
+// ==================== APPLICATION STATE ====================
+const state = {
+  session: null,
+  user: null,
+  profile: null,
+  submissions: [],
+  pinnedSubmissions: [],
+  leaderboardProfiles: [],
+  userUpvotes: new Set(),
+  upvotingIds: new Set(),
+  isLoadingData: true,
+
+  currentView: 'dashboard',
+  searchQuery: '',
+  fileTypeFilter: 'all',
+
+  explorerPath: {
+    department: null,
+    year: null,
+    semester: null,
+    subject: null,
+    exam_type: null,
+    topic: null,
+  },
+  explorerTypeFilter: 'all',
+
+  adminTab: 'uploads',
+  activeViewerSubmission: null,
+  confirmAction: null,
+  bannerDismissed: false,
+};
+
+// ==================== DOM HELPERS ====================
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function makeInitialsAvatar(name) {
+  const clean = (name || 'DIU').trim();
+  const parts = clean.split(/\s+/);
+  const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || 'D';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#0f766e"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Inter,sans-serif" font-size="24" font-weight="700">${escapeHtml(initials)}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function getSafeAvatar(url, name) {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    return url;
+  }
+  return makeInitialsAvatar(name);
+}
+
+function formatBytes(bytes) {
+  const num = Number(bytes || 0);
+  if (!num) return '0 B';
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function getFileLabel(fileType) {
+  switch (fileType) {
+    case 'pdf': return 'PDF';
+    case 'c': return 'C';
+    case 'cpp': return 'C++';
+    case 'py': return 'Python';
+    case 'sql': return 'SQL';
+    default: return String(fileType || 'FILE').toUpperCase();
+  }
+}
+
+function getHljsLanguage(fileType) {
+  switch (fileType) {
+    case 'c': return 'c';
+    case 'cpp': return 'cpp';
+    case 'py': return 'python';
+    case 'sql': return 'sql';
+    default: return 'plaintext';
+  }
+}
+
+function buildR2Url(r2Key) {
+  const base = R2_PUBLIC_URL.replace(/\/+$/, '');
+  const key = String(r2Key || '').replace(/^\/+/, '');
+  return `${base}/${key}`;
+}
+
+function getAuthorName(submission) {
+  return submission?.profiles?.full_name || 'DIU Contributor';
+}
+
+function isAdmin() {
+  return state.profile?.role === 'admin';
+}
+
+function isDiuEmail(email) {
+  return typeof email === 'string' && email.trim().toLowerCase().endsWith('@diu.edu.bd');
+}
+
+function canUpload() {
+  if (!state.user) return false;
+  return isDiuEmail(state.user.email || state.profile?.email) || isAdmin();
+}
+
+function showToast(message, variant = 'info') {
+  const container = $('toast-container');
+  const toast = document.createElement('div');
+  toast.className = `toast ${variant}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.remove();
+  }, 4200);
+}
+
+// ==================== THEME MANAGEMENT ====================
+function initTheme() {
+  const saved = localStorage.getItem('diu-notes-theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const theme = saved || (prefersDark ? 'dark' : 'light');
+  applyTheme(theme);
+}
+
+function applyTheme(theme) {
+  const isDark = theme === 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('diu-notes-theme', theme);
+
+  $('hljs-light-theme').disabled = isDark;
+  $('hljs-dark-theme').disabled = !isDark;
+
+  $('icon-sun').classList.toggle('hidden', !isDark);
+  $('icon-moon').classList.toggle('hidden', isDark);
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme');
+  applyTheme(current === 'dark' ? 'light' : 'dark');
+}
+
+// ==================== MODAL & DRAWER CONTROLS ====================
+function openModal(modalId) {
+  const modal = $(modalId);
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal(modalId) {
+  const modal = $(modalId);
+  if (!modal) return;
+  modal.classList.add('hidden');
+  if (modalId === 'viewer-modal') {
+    $('viewer-pdf-iframe').src = 'about:blank';
+    state.activeViewerSubmission = null;
+  }
+  const anyOpen = document.querySelector('.modal:not(.hidden)');
+  if (!anyOpen) {
+    document.body.style.overflow = '';
+  }
+}
+
+function openMobileDrawer() {
+  $('drawer-backdrop').classList.remove('hidden');
+  $('mobile-drawer').classList.add('open');
+  $('mobile-drawer').setAttribute('aria-hidden', 'false');
+  $('mobile-menu-btn').setAttribute('aria-expanded', 'true');
+}
+
+function closeMobileDrawer() {
+  $('drawer-backdrop').classList.add('hidden');
+  $('mobile-drawer').classList.remove('open');
+  $('mobile-drawer').setAttribute('aria-hidden', 'true');
+  $('mobile-menu-btn').setAttribute('aria-expanded', 'false');
+}
+
+function openConfirmModal({ title, message, confirmLabel = 'Confirm', onConfirm }) {
+  $('confirm-title').textContent = title;
+  $('confirm-message').textContent = message;
+  $('confirm-accept-btn').textContent = confirmLabel;
+  state.confirmAction = onConfirm;
+  openModal('confirm-modal');
+}
+
+// ==================== AUTHENTICATION ====================
+async function signInWithGoogle() {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+  if (error) {
+    showToast(`Sign in failed: ${error.message}`, 'error');
+  }
+}
+
+async function signOut() {
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    showToast(`Sign out failed: ${error.message}`, 'error');
+    return;
+  }
+  state.session = null;
+  state.user = null;
+  state.profile = null;
+  state.userUpvotes.clear();
+  state.bannerDismissed = false;
+  updateAuthUI();
+  renderAllViews();
+  showToast('Signed out successfully.', 'info');
+}
+
+async function fetchUserProfile(user) {
+  if (!user) {
+    state.profile = null;
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (error) {
+    console.warn('Error fetching profile:', error.message);
+  }
+
+  if (data) {
+    state.profile = data;
+  } else {
+    state.profile = {
+      id: user.id,
+      email: user.email || '',
+      full_name: user.user_metadata?.full_name || user.user_metadata?.name || user.email || 'DIU Student',
+      avatar_url: user.user_metadata?.avatar_url || '',
+      role: 'user',
+      points: 0,
+      created_at: user.created_at,
+    };
+  }
+}
+
+async function fetchUserUpvotes(user) {
+  state.userUpvotes.clear();
+  if (!user) return;
+
+  const { data, error } = await supabase
+    .from('upvotes')
+    .select('submission_id')
+    .eq('user_id', user.id);
+
+  if (error) {
+    console.warn('Error fetching upvotes:', error.message);
+    return;
+  }
+  (data || []).forEach((row) => state.userUpvotes.add(row.submission_id));
+}
+
+function updateAuthUI() {
+  const loggedIn = Boolean(state.user);
+  const uploadAllowed = canUpload();
+  const adminUser = isAdmin();
+
+  // Navbar controls
+  $('auth-signin-btn').classList.toggle('hidden', loggedIn);
+  $('user-menu-wrapper').classList.toggle('hidden', !loggedIn);
+  $('open-upload-btn').classList.toggle('hidden', !uploadAllowed);
+
+  // Nav tabs
+  $('nav-profile-btn').classList.toggle('hidden', !loggedIn);
+  $('nav-admin-btn').classList.toggle('hidden', !adminUser);
+  $('dropdown-admin-btn').classList.toggle('hidden', !adminUser);
+
+  // Mobile drawer controls
+  $('drawer-signin-btn').classList.toggle('hidden', loggedIn);
+  $('drawer-signout-btn').classList.toggle('hidden', !loggedIn);
+  $('drawer-upload-btn').classList.toggle('hidden', !uploadAllowed);
+  $('drawer-profile-btn').classList.toggle('hidden', !loggedIn);
+  $('drawer-admin-btn').classList.toggle('hidden', !adminUser);
+  $('profile-upload-btn').classList.toggle('hidden', !uploadAllowed);
+
+  if (loggedIn) {
+    const displayName = state.profile?.full_name || state.user.user_metadata?.full_name || state.user.email || 'Account';
+    const email = state.profile?.email || state.user.email || '';
+    const avatarSrc = getSafeAvatar(state.profile?.avatar_url || state.user.user_metadata?.avatar_url, displayName);
+
+    const navAvatar = $('navbar-avatar');
+    navAvatar.src = avatarSrc;
+    navAvatar.alt = displayName;
+    navAvatar.onerror = () => { navAvatar.src = makeInitialsAvatar(displayName); };
+
+    $('navbar-username').textContent = displayName.split(' ')[0];
+    $('dropdown-fullname').textContent = displayName;
+    $('dropdown-email').textContent = email;
+  }
+
+  // Domain gatekeeping banner for non-DIU Google accounts
+  const showNonDiuBanner = loggedIn && !uploadAllowed && !state.bannerDismissed;
+  $('domain-banner').classList.toggle('hidden', !showNonDiuBanner);
+
+  // Guard restricted routes
+  if (state.currentView === 'profile' && !loggedIn) {
+    switchView('dashboard');
+  } else if (state.currentView === 'admin' && !adminUser) {
+    switchView('dashboard');
+  }
+}
+
+// ==================== DATA FETCHING ====================
+function renderLoadingSkeletons() {
+  const skeletonHtml = Array.from({ length: 3 }, () => '<div class="skeleton-card"></div>').join('');
+  $('pinned-grid').innerHTML = skeletonHtml;
+  $('dashboard-feed-grid').innerHTML = skeletonHtml;
+}
+
+async function loadAllData() {
+  if (state.isLoadingData) {
+    renderLoadingSkeletons();
+  }
+
+  const [submissionsRes, pinnedRes, profilesRes] = await Promise.all([
+    supabase
+      .from('submissions')
+      .select('*, profiles!submissions_user_id_fkey(full_name, avatar_url)')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('submissions')
+      .select('*, profiles!submissions_user_id_fkey(full_name, avatar_url)')
+      .eq('is_pinned', true)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('profiles')
+      .select('*')
+      .order('points', { ascending: false }),
+  ]);
+
+  state.isLoadingData = false;
+
+  if (submissionsRes.error) {
+    console.error('[DIU Notes] Submissions query failed:', {
+      status: submissionsRes.status,
+      statusText: submissionsRes.statusText,
+      code: submissionsRes.error.code,
+      message: submissionsRes.error.message,
+      details: submissionsRes.error.details,
+      hint: submissionsRes.error.hint,
+    });
+    const statusTag = submissionsRes.status ? ` (HTTP ${submissionsRes.status})` : '';
+    showToast(`Failed to load submissions${statusTag}: ${submissionsRes.error.message}`, 'error');
+  } else {
+    state.submissions = submissionsRes.data || [];
+  }
+
+  if (pinnedRes.error) {
+    console.warn('[DIU Notes] Pinned query failed:', {
+      status: pinnedRes.status,
+      statusText: pinnedRes.statusText,
+      code: pinnedRes.error.code,
+      message: pinnedRes.error.message,
+      details: pinnedRes.error.details,
+      hint: pinnedRes.error.hint,
+    });
+    state.pinnedSubmissions = state.submissions.filter((s) => s.is_pinned);
+  } else {
+    state.pinnedSubmissions = pinnedRes.data || [];
+  }
+
+  if (profilesRes.error) {
+    console.warn('[DIU Notes] Profiles query failed:', {
+      status: profilesRes.status,
+      statusText: profilesRes.statusText,
+      code: profilesRes.error.code,
+      message: profilesRes.error.message,
+      details: profilesRes.error.details,
+      hint: profilesRes.error.hint,
+    });
+    state.leaderboardProfiles = [];
+  } else {
+    state.leaderboardProfiles = profilesRes.data || [];
+    if (state.user) {
+      const freshMe = state.leaderboardProfiles.find((p) => p.id === state.user.id);
+      if (freshMe) {
+        state.profile = freshMe;
+        updateAuthUI();
+      }
+    }
+  }
+
+  populateUploadDatalists();
+  renderAllViews();
+}
+
+function populateUploadDatalists() {
+  const departments = new Set(DEFAULT_DEPARTMENTS);
+  const subjects = new Set();
+  const topics = new Set();
+
+  state.submissions.forEach((s) => {
+    if (s.department) departments.add(s.department.trim());
+    if (s.subject) subjects.add(s.subject.trim());
+    if (s.topic) topics.add(s.topic.trim());
+  });
+
+  $('list-departments').innerHTML = [...departments]
+    .sort()
+    .map((d) => `<option value="${escapeHtml(d)}"></option>`)
+    .join('');
+
+  $('list-subjects').innerHTML = [...subjects]
+    .sort()
+    .map((subj) => `<option value="${escapeHtml(subj)}"></option>`)
+    .join('');
+
+  $('list-topics').innerHTML = [...topics]
+    .sort()
+    .map((t) => `<option value="${escapeHtml(t)}"></option>`)
+    .join('');
+}
+
+// ==================== NAVIGATION ====================
+function switchView(viewName) {
+  if (viewName === 'profile' && !state.user) {
+    showToast('Please sign in with Google to view your profile.', 'info');
+    return;
+  }
+  if (viewName === 'admin' && !isAdmin()) {
+    showToast('Admin access required.', 'error');
+    return;
+  }
+
+  state.currentView = viewName;
+
+  document.querySelectorAll('.view').forEach((el) => {
+    el.classList.toggle('hidden', el.id !== `view-${viewName}`);
+    el.classList.toggle('active', el.id === `view-${viewName}`);
+  });
+
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    if (btn.classList.contains('nav-link') || btn.classList.contains('drawer-link')) {
+      btn.classList.toggle('active', btn.dataset.nav === viewName);
+    }
+  });
+
+  if (window.location.hash !== `#${viewName}`) {
+    history.replaceState(null, '', `#${viewName}`);
+  }
+
+  $('user-dropdown').classList.add('hidden');
+  closeMobileDrawer();
+  renderAllViews();
+}
+
+// ==================== SUBMISSION CARD RENDERER ====================
+function buildSubmissionCardHtml(sub) {
+  const fileLabel = getFileLabel(sub.file_type);
+  const authorName = getAuthorName(sub);
+  const isUpvoted = state.userUpvotes.has(sub.id);
+  const isOwner = state.user && sub.user_id === state.user.id;
+  const adminControls = isAdmin()
+    ? `
+      <div class="admin-card-controls">
+        <button class="mini-action-btn" type="button" data-action="pin" data-id="${escapeHtml(sub.id)}">
+          ${sub.is_pinned ? 'Unpin' : 'Pin'}
+        </button>
+        <button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(sub.id)}">
+          Delete
+        </button>
+      </div>
+    `
+    : '';
+
+  const pathText = [sub.department, sub.year, sub.semester, sub.subject, sub.exam_type, sub.topic]
+    .filter(Boolean)
+    .join(' / ');
+
+  return `
+    <article class="submission-card ${sub.is_pinned ? 'is-pinned' : ''}" data-submission-id="${escapeHtml(sub.id)}">
+      <div class="card-top">
+        <div class="card-badges">
+          <span class="type-badge type-${escapeHtml(sub.file_type)}">${escapeHtml(fileLabel)}</span>
+          <span class="course-pill">${escapeHtml(sub.course_code || 'DIU')}</span>
+          <span class="exam-pill">${escapeHtml(sub.exam_type || 'Exam')}</span>
+        </div>
+        ${sub.is_pinned ? '<span class="pinned-pill">Pinned</span>' : ''}
+      </div>
+
+      <div class="card-body" data-action="open" data-id="${escapeHtml(sub.id)}" role="button" tabindex="0">
+        <h3 class="card-title">${escapeHtml(sub.title)}</h3>
+        <p class="card-desc">${escapeHtml(sub.description || 'No description provided.')}</p>
+        <div class="card-path" title="${escapeHtml(pathText)}">${escapeHtml(pathText)}</div>
+      </div>
+
+      <div class="card-footer">
+        <div class="card-author">
+          <strong>${escapeHtml(authorName)}</strong>
+          <span>${formatDate(sub.created_at)} &bull; ${formatBytes(sub.file_size_bytes)}</span>
+        </div>
+        <div class="card-actions">
+          <button
+            class="upvote-btn ${isUpvoted ? 'upvoted' : ''}"
+            type="button"
+            data-action="upvote"
+            data-id="${escapeHtml(sub.id)}"
+            ${isOwner ? 'disabled title="You cannot upvote your own submission"' : 'title="Upvote this resource"'}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="18 15 12 9 6 15"/></svg>
+            <span>${Number(sub.upvotes_count || 0)}</span>
+          </button>
+          <button class="btn btn-outline btn-sm" type="button" data-action="open" data-id="${escapeHtml(sub.id)}">
+            ${sub.file_type === 'pdf' ? 'View PDF' : 'View Code'}
+          </button>
+        </div>
+      </div>
+      ${adminControls}
+    </article>
+  `;
+}
+
+// ==================== DASHBOARD VIEW ====================
+function matchesFilter(sub, query, fileType) {
+  if (fileType && fileType !== 'all' && sub.file_type !== fileType) {
+    return false;
+  }
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return true;
+
+  return (
+    (sub.title || '').toLowerCase().includes(q) ||
+    (sub.course_code || '').toLowerCase().includes(q) ||
+    (sub.subject || '').toLowerCase().includes(q) ||
+    (sub.topic || '').toLowerCase().includes(q)
+  );
+}
+
+function renderDashboard() {
+  $('stat-total-files').textContent = String(state.submissions.length);
+  $('stat-pinned-files').textContent = String(state.pinnedSubmissions.length);
+  $('stat-contributors').textContent = String(state.leaderboardProfiles.length);
+
+  const q = state.searchQuery;
+  const type = state.fileTypeFilter;
+  const isFiltering = Boolean(q.trim()) || type !== 'all';
+
+  const filteredPinned = state.pinnedSubmissions.filter((s) => matchesFilter(s, q, type));
+  if (filteredPinned.length === 0) {
+    $('pinned-grid').innerHTML = `
+      <div class="empty-state">
+        <h3>${isFiltering ? 'No matching pinned guides' : 'No pinned guides yet'}</h3>
+        <p>${isFiltering ? 'Try clearing your search or selecting All file types.' : 'Admins can pin important exam guides and notes here.'}</p>
+      </div>
+    `;
+  } else {
+    $('pinned-grid').innerHTML = filteredPinned.map(buildSubmissionCardHtml).join('');
+  }
+
+  const filteredFeed = state.submissions.filter((s) => matchesFilter(s, q, type));
+  const displayedFeed = isFiltering ? filteredFeed : filteredFeed.slice(0, 12);
+
+  $('feed-section-title').textContent = isFiltering
+    ? `Search Results (${filteredFeed.length})`
+    : 'Recent Notes & Code';
+  $('feed-section-desc').textContent = isFiltering
+    ? 'Matching resources across title, course code, subject, and topic.'
+    : 'Latest academic materials uploaded by DIU students.';
+
+  if (displayedFeed.length === 0) {
+    $('dashboard-feed-grid').innerHTML = `
+      <div class="empty-state">
+        <h3>No resources found</h3>
+        <p>No notes or code submissions match your current search or filter.</p>
+      </div>
+    `;
+  } else {
+    $('dashboard-feed-grid').innerHTML = displayedFeed.map(buildSubmissionCardHtml).join('');
+  }
+}
+
+// ==================== FOLDER EXPLORER VIEW ====================
+function sortFolderNames(names, levelKey) {
+  const orderMap = {
+    year: YEAR_ORDER,
+    semester: SEMESTER_ORDER,
+    exam_type: EXAM_ORDER,
+  }[levelKey];
+
+  return [...names].sort((a, b) => {
+    if (orderMap) {
+      const idxA = orderMap.indexOf(a);
+      const idxB = orderMap.indexOf(b);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+    }
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+function getExplorerDepth() {
+  let depth = 0;
+  for (const level of HIERARCHY_LEVELS) {
+    if (state.explorerPath[level.key]) {
+      depth += 1;
+    } else {
+      break;
+    }
+  }
+  return depth;
+}
+
+function setExplorerLevel(depthIndex, value) {
+  for (let i = depthIndex; i < HIERARCHY_LEVELS.length; i++) {
+    state.explorerPath[HIERARCHY_LEVELS[i].key] = i === depthIndex ? value : null;
+  }
+  renderExplorer();
+}
+
+function resetExplorer() {
+  HIERARCHY_LEVELS.forEach((lvl) => {
+    state.explorerPath[lvl.key] = null;
+  });
+  state.explorerTypeFilter = 'all';
+  renderExplorer();
+}
+
+function renderExplorer() {
+  const depth = getExplorerDepth();
+  $('explorer-back-btn').classList.toggle('hidden', depth === 0);
+  $('explorer-reset-btn').classList.toggle('hidden', depth === 0);
+
+  // Build Breadcrumb Trail
+  const crumbs = [];
+  if (depth === 0) {
+    crumbs.push(`<li class="breadcrumb-item"><span class="breadcrumb-current">All Departments</span></li>`);
+  } else {
+    crumbs.push(`
+      <li class="breadcrumb-item">
+        <button class="breadcrumb-btn" type="button" data-crumb-depth="-1">All Departments</button>
+      </li>
+    `);
+  }
+
+  for (let i = 0; i < depth; i++) {
+    const key = HIERARCHY_LEVELS[i].key;
+    const val = state.explorerPath[key];
+    const isLast = i === depth - 1;
+    crumbs.push(`<li class="breadcrumb-item"><span class="breadcrumb-sep">/</span>${
+      isLast
+        ? `<span class="breadcrumb-current">${escapeHtml(val)}</span>`
+        : `<button class="breadcrumb-btn" type="button" data-crumb-depth="${i}">${escapeHtml(val)}</button>`
+    }</li>`);
+  }
+  $('explorer-breadcrumb').innerHTML = crumbs.join('');
+
+  // Filter submissions matching current path prefix
+  const scopedSubmissions = state.submissions.filter((sub) => {
+    for (let i = 0; i < depth; i++) {
+      const key = HIERARCHY_LEVELS[i].key;
+      if ((sub[key] || '').trim() !== state.explorerPath[key]) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const typePillsEl = $('explorer-type-pills');
+
+  if (depth < HIERARCHY_LEVELS.length) {
+    typePillsEl.classList.add('hidden');
+    const level = HIERARCHY_LEVELS[depth];
+    $('explorer-level-label').textContent = level.stepLabel;
+
+    // Group distinct folder values dynamically from public.submissions
+    const groups = new Map();
+    scopedSubmissions.forEach((sub) => {
+      const folderVal = (sub[level.key] || 'Uncategorized').trim();
+      if (!groups.has(folderVal)) groups.set(folderVal, []);
+      groups.get(folderVal).push(sub);
+    });
+
+    const sortedFolders = sortFolderNames(groups.keys(), level.key);
+
+    if (sortedFolders.length === 0) {
+      $('explorer-grid').innerHTML = `
+        <div class="empty-state">
+          <h3>No ${escapeHtml(level.label)} folders yet</h3>
+          <p>Submissions uploaded for this path will automatically create folders here.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const nextLevel = HIERARCHY_LEVELS[depth + 1];
+    $('explorer-grid').innerHTML = sortedFolders
+      .map((folderName) => {
+        const items = groups.get(folderName);
+        let subCountText = `${items.length} ${items.length === 1 ? 'file' : 'files'}`;
+        if (nextLevel) {
+          const distinctNext = new Set(items.map((x) => (x[nextLevel.key] || '').trim()).filter(Boolean));
+          subCountText = `${distinctNext.size} ${nextLevel.label.toLowerCase()}${distinctNext.size === 1 ? '' : 's'} &bull; ${items.length} ${items.length === 1 ? 'file' : 'files'}`;
+        }
+
+        return `
+          <button class="folder-card" type="button" data-folder-depth="${depth}" data-folder-name="${escapeHtml(folderName)}">
+            <div class="folder-card-left">
+              <div class="folder-icon-box" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              </div>
+              <div class="folder-info">
+                <div class="folder-name">${escapeHtml(folderName)}</div>
+                <div class="folder-meta">${subCountText}</div>
+              </div>
+            </div>
+            <svg class="folder-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        `;
+      })
+      .join('');
+  } else {
+    // Level 6: Files inside Topic
+    typePillsEl.classList.remove('hidden');
+    typePillsEl.querySelectorAll('.pill').forEach((pill) => {
+      pill.classList.toggle('active', pill.dataset.type === state.explorerTypeFilter);
+    });
+
+    const filteredFiles = scopedSubmissions.filter(
+      (s) => state.explorerTypeFilter === 'all' || s.file_type === state.explorerTypeFilter
+    );
+
+    $('explorer-level-label').textContent = `Files in ${state.explorerPath.topic} (${filteredFiles.length})`;
+
+    if (filteredFiles.length === 0) {
+      $('explorer-grid').innerHTML = `
+        <div class="empty-state">
+          <h3>No files match this filter</h3>
+          <p>Switch back to "All" or upload a resource to this topic.</p>
+        </div>
+      `;
+      return;
+    }
+
+    $('explorer-grid').innerHTML = filteredFiles.map(buildSubmissionCardHtml).join('');
+  }
+}
+
+// ==================== LEADERBOARD VIEW ====================
+function getUploadCountsByUser() {
+  const counts = new Map();
+  state.submissions.forEach((s) => {
+    counts.set(s.user_id, (counts.get(s.user_id) || 0) + 1);
+  });
+  return counts;
+}
+
+function renderLeaderboard() {
+  const uploadCounts = getUploadCountsByUser();
+  const sorted = [...state.leaderboardProfiles].sort((a, b) => Number(b.points || 0) - Number(a.points || 0));
+
+  const topThree = sorted.slice(0, 3);
+  if (topThree.length === 0) {
+    $('leaderboard-podium').innerHTML = '';
+    $('leaderboard-tbody').innerHTML = `
+      <tr><td colspan="5" style="text-align:center; padding:32px; color:var(--text-muted);">No contributors found yet.</td></tr>
+    `;
+    return;
+  }
+
+  $('leaderboard-podium').innerHTML = topThree
+    .map((p, idx) => {
+      const rank = idx + 1;
+      const badgeClass = rank === 1 ? 'gold' : rank === 2 ? 'silver' : 'bronze';
+      const name = p.full_name || 'DIU Contributor';
+      const avatar = getSafeAvatar(p.avatar_url, name);
+      const uploads = uploadCounts.get(p.id) || 0;
+
+      return `
+        <div class="podium-card rank-${rank}">
+          <span class="rank-badge ${badgeClass}">#${rank}</span>
+          <img class="avatar-lg" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
+          <div>
+            <h3>${escapeHtml(name)}</h3>
+            <p style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">${uploads} uploads</p>
+          </div>
+          <div class="profile-points-chip" style="margin-top:0;">
+            <strong>${Number(p.points || 0)}</strong> points
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('leaderboard-tbody').innerHTML = sorted
+    .map((p, idx) => {
+      const rank = idx + 1;
+      const badgeClass = rank === 1 ? 'gold' : rank === 2 ? 'silver' : rank === 3 ? 'bronze' : '';
+      const name = p.full_name || 'DIU Contributor';
+      const avatar = getSafeAvatar(p.avatar_url, name);
+      const uploads = uploadCounts.get(p.id) || 0;
+
+      return `
+        <tr>
+          <td><span class="rank-badge ${badgeClass}">#${rank}</span></td>
+          <td>
+            <div class="table-user">
+              <img class="avatar-sm" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
+              <strong>${escapeHtml(name)}</strong>
+            </div>
+          </td>
+          <td><span class="role-badge ${p.role === 'admin' ? 'admin' : ''}">${escapeHtml(p.role || 'user')}</span></td>
+          <td class="num-col">${uploads}</td>
+          <td class="num-col"><strong>${Number(p.points || 0)}</strong></td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+// ==================== PROFILE VIEW ====================
+function renderProfile() {
+  if (!state.user) return;
+
+  const name = state.profile?.full_name || state.user.user_metadata?.full_name || 'DIU Student';
+  const email = state.profile?.email || state.user.email || '';
+  const role = state.profile?.role || 'user';
+  const points = Number(state.profile?.points || 0);
+  const avatar = getSafeAvatar(state.profile?.avatar_url || state.user.user_metadata?.avatar_url, name);
+
+  const profileAvatarEl = $('profile-avatar');
+  profileAvatarEl.src = avatar;
+  profileAvatarEl.onerror = () => { profileAvatarEl.src = makeInitialsAvatar(name); };
+
+  $('profile-name').textContent = name;
+  $('profile-email').textContent = email;
+  const roleBadge = $('profile-role-badge');
+  roleBadge.textContent = role;
+  roleBadge.className = `role-badge ${role === 'admin' ? 'admin' : ''}`;
+  $('profile-points').textContent = String(points);
+
+  const mySubmissions = state.submissions.filter((s) => s.user_id === state.user.id);
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  const uploadsLast24h = mySubmissions.filter((s) => new Date(s.created_at).getTime() >= cutoff24h).length;
+  const totalUploads = mySubmissions.length;
+
+  const adminUser = role === 'admin';
+  $('quota-admin-badge').classList.toggle('hidden', !adminUser);
+  $('quota-bars').classList.toggle('hidden', adminUser);
+
+  if (!adminUser) {
+    $('quota-daily-text').textContent = `${uploadsLast24h} / ${DAILY_UPLOAD_LIMIT} uploads used in last 24h`;
+    $('quota-total-text').textContent = `${totalUploads} / ${TOTAL_UPLOAD_LIMIT} total uploads`;
+    $('quota-daily-bar').style.width = `${Math.min(100, (uploadsLast24h / DAILY_UPLOAD_LIMIT) * 100)}%`;
+    $('quota-total-bar').style.width = `${Math.min(100, (totalUploads / TOTAL_UPLOAD_LIMIT) * 100)}%`;
+  }
+
+  if (mySubmissions.length === 0) {
+    $('profile-submissions-tbody').innerHTML = `
+      <tr><td colspan="6" style="text-align:center; padding:32px; color:var(--text-muted);">You haven't uploaded any notes or code yet.</td></tr>
+    `;
+    return;
+  }
+
+  $('profile-submissions-tbody').innerHTML = mySubmissions
+    .map((s) => {
+      const path = `${s.department} / ${s.subject} / ${s.exam_type} / ${s.topic}`;
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:700;">${escapeHtml(s.title)}</div>
+            <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(s.course_code || '')}</div>
+          </td>
+          <td style="font-size:0.8rem; color:var(--text-secondary);">${escapeHtml(path)}</td>
+          <td><span class="type-badge type-${escapeHtml(s.file_type)}">${escapeHtml(getFileLabel(s.file_type))}</span></td>
+          <td class="num-col">${Number(s.upvotes_count || 0)}</td>
+          <td style="white-space:nowrap;">${formatDate(s.created_at)}</td>
+          <td class="actions-col">
+            <button class="mini-action-btn" type="button" data-action="open" data-id="${escapeHtml(s.id)}">View</button>
+            <button class="mini-action-btn" type="button" data-action="edit" data-id="${escapeHtml(s.id)}">Edit</button>
+            <button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(s.id)}">Delete</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+// ==================== ADMIN VIEW ====================
+function renderAdmin() {
+  if (!isAdmin()) return;
+
+  const isUploadsTab = state.adminTab === 'uploads';
+  $('admin-panel-uploads').classList.toggle('hidden', !isUploadsTab);
+  $('admin-panel-users').classList.toggle('hidden', isUploadsTab);
+
+  document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+    const active = btn.dataset.adminTab === state.adminTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  if (isUploadsTab) {
+    if (state.submissions.length === 0) {
+      $('admin-uploads-tbody').innerHTML = `
+        <tr><td colspan="6" style="text-align:center; padding:32px; color:var(--text-muted);">No submissions yet.</td></tr>
+      `;
+    } else {
+      $('admin-uploads-tbody').innerHTML = state.submissions
+        .slice(0, 60)
+        .map((s) => {
+          const path = `${s.department} • ${s.year} • ${s.semester} • ${s.subject} • ${s.exam_type}`;
+          return `
+            <tr>
+              <td>
+                <div style="font-weight:700;">${escapeHtml(s.title)}</div>
+                <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(s.course_code)} &bull; ${formatDate(s.created_at)}</div>
+              </td>
+              <td>${escapeHtml(getAuthorName(s))}</td>
+              <td style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(path)}</td>
+              <td><span class="type-badge type-${escapeHtml(s.file_type)}">${escapeHtml(getFileLabel(s.file_type))}</span></td>
+              <td>${s.is_pinned ? '<span class="pinned-pill">Pinned</span>' : '<span style="color:var(--text-muted); font-size:0.8rem;">Standard</span>'}</td>
+              <td class="actions-col">
+                <button class="mini-action-btn" type="button" data-action="open" data-id="${escapeHtml(s.id)}">View</button>
+                <button class="mini-action-btn" type="button" data-action="pin" data-id="${escapeHtml(s.id)}">${s.is_pinned ? 'Unpin' : 'Pin'}</button>
+                <button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(s.id)}">Delete</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+  } else {
+    const uploadCounts = getUploadCountsByUser();
+    $('admin-users-tbody').innerHTML = state.leaderboardProfiles
+      .map((p) => {
+        const name = p.full_name || 'DIU User';
+        const avatar = getSafeAvatar(p.avatar_url, name);
+        return `
+          <tr>
+            <td>
+              <div class="table-user">
+                <img class="avatar-sm" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
+                <strong>${escapeHtml(name)}</strong>
+              </div>
+            </td>
+            <td>${escapeHtml(p.email || '—')}</td>
+            <td><span class="role-badge ${p.role === 'admin' ? 'admin' : ''}">${escapeHtml(p.role || 'user')}</span></td>
+            <td class="num-col">${uploadCounts.get(p.id) || 0}</td>
+            <td class="num-col">${Number(p.points || 0)}</td>
+            <td>${formatDate(p.created_at)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+}
+
+function renderAllViews() {
+  renderDashboard();
+  if (state.currentView === 'explorer') renderExplorer();
+  if (state.currentView === 'leaderboard') renderLeaderboard();
+  if (state.currentView === 'profile') renderProfile();
+  if (state.currentView === 'admin') renderAdmin();
+}
+
+// ==================== DUAL UPLOAD PIPELINE ====================
+function openUploadModal() {
+  if (!canUpload()) {
+    showToast('Uploading requires signing in with a @diu.edu.bd email address.', 'error');
+    return;
+  }
+  $('upload-form').reset();
+  $('selected-file-label').innerHTML = '<strong>Click to browse</strong> or drag &amp; drop a file here';
+  const statusBox = $('upload-status-box');
+  statusBox.className = 'status-box hidden';
+  statusBox.textContent = '';
+
+  // Pre-fill hierarchy fields if user is browsing inside Folder Explorer
+  if (state.currentView === 'explorer') {
+    if (state.explorerPath.department) $('up-department').value = state.explorerPath.department;
+    if (state.explorerPath.year) $('up-year').value = state.explorerPath.year;
+    if (state.explorerPath.semester) $('up-semester').value = state.explorerPath.semester;
+    if (state.explorerPath.subject) $('up-subject').value = state.explorerPath.subject;
+    if (state.explorerPath.exam_type) $('up-exam-type').value = state.explorerPath.exam_type;
+    if (state.explorerPath.topic) $('up-topic').value = state.explorerPath.topic;
+  }
+
+  openModal('upload-modal');
+}
+
+function setUploadStatus(message, type = 'info') {
+  const box = $('upload-status-box');
+  box.textContent = message;
+  box.className = `status-box ${type}`;
+}
+
+async function handleUploadSubmit(event) {
+  event.preventDefault();
+  if (!canUpload()) {
+    setUploadStatus('Only @diu.edu.bd accounts or admins can upload resources.', 'error');
+    return;
+  }
+
+  const department = $('up-department').value.trim();
+  const year = $('up-year').value.trim();
+  const semester = $('up-semester').value.trim();
+  const subject = $('up-subject').value.trim();
+  const examType = $('up-exam-type').value.trim();
+  const topic = $('up-topic').value.trim();
+  const courseCode = $('up-course-code').value.trim();
+  const title = $('up-title').value.trim();
+  const description = $('up-description').value.trim();
+  const file = $('up-file').files?.[0];
+
+  if (!file) {
+    setUploadStatus('Please select a file (.pdf, .c, .cpp, .py, or .sql).', 'error');
+    return;
+  }
+
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (!ALLOWED_EXTENSIONS.includes(ext)) {
+    setUploadStatus('Unsupported file format. Accepted: .pdf, .c, .cpp, .py, .sql.', 'error');
+    return;
+  }
+
+  const submitBtn = $('upload-submit-btn');
+  submitBtn.disabled = true;
+
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    if (sessionErr || !sessionData?.session) {
+      throw new Error('Your session expired. Please sign in again.');
+    }
+    const activeSession = sessionData.session;
+
+    if (CODE_EXTENSIONS.includes(ext)) {
+      // Path 1: Code files (.c, .cpp, .py, .sql) -> Supabase DB
+      if (file.size > MAX_CODE_BYTES) {
+        throw new Error(`Code file exceeds the 200 KB limit (${formatBytes(file.size)}).`);
+      }
+
+      setUploadStatus('Reading code file...', 'info');
+      const codeContent = await file.text();
+      if (new Blob([codeContent]).size > MAX_CODE_BYTES) {
+        throw new Error('Code content exceeds the 200 KB limit.');
+      }
+
+      setUploadStatus('Saving code submission to database...', 'info');
+      const { error: insertError } = await supabase.from('submissions').insert({
+        user_id: activeSession.user.id,
+        title,
+        course_code: courseCode,
+        description: description || null,
+        file_type: ext,
+        file_size_bytes: file.size,
+        code_content: codeContent,
+        department,
+        year,
+        semester,
+        subject,
+        exam_type: examType,
+        topic,
+      });
+
+      if (insertError) {
+        throw new Error(insertError.message);
+      }
+    } else {
+      // Path 2: PDF files (.pdf) -> Gatekeeper Worker -> Cloudflare R2 -> Supabase DB
+      setUploadStatus('Requesting upload slot from gatekeeper...', 'info');
+      const workerRes = await fetch(WORKER_URL, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${activeSession.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fileName: file.name,
+          fileSize: file.size,
+          department,
+          year,
+          semester,
+          subject,
+          examType,
+          topic,
+        }),
+      });
+
+      if (!workerRes.ok) {
+        let exactError = `Upload rejected (${workerRes.status})`;
+        const rawText = await workerRes.text();
+        try {
+          const parsed = JSON.parse(rawText);
+          exactError = parsed.error || parsed.message || rawText || exactError;
+        } catch {
+          if (rawText) exactError = rawText;
+        }
+        throw new Error(exactError);
+      }
+
+      const { uploadUrl, r2Key } = await workerRes.json();
+      if (!uploadUrl || !r2Key) {
+        throw new Error('Invalid response from upload gatekeeper.');
+      }
+
+      setUploadStatus('Uploading PDF binary to Cloudflare R2...', 'info');
+      const putRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/pdf',
+        },
+        body: file,
+      });
+
+      if (!putRes.ok) {
+        throw new Error(`Storage upload failed (${putRes.status} ${putRes.statusText}).`);
+      }
+
+      setUploadStatus('Saving submission metadata...', 'info');
+      const { error: insertError } = await supabase.from('submissions').insert({
+        user_id: activeSession.user.id,
+        title,
+        course_code: courseCode,
+        description: description || null,
+        file_type: 'pdf',
+        r2_key: r2Key,
+        file_size_bytes: file.size,
+        department,
+        year,
+        semester,
+        subject,
+        exam_type: examType,
+        topic,
+      });
+
+      if (insertError) {
+        throw new Error(insertError.message);
+      }
+    }
+
+    closeModal('upload-modal');
+    showToast('Resource uploaded successfully!', 'success');
+    await loadAllData();
+  } catch (err) {
+    setUploadStatus(err.message || 'Upload failed.', 'error');
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+// ==================== EDIT & DELETE SUBMISSIONS ====================
+function openEditModal(submissionId) {
+  const sub = state.submissions.find((s) => s.id === submissionId);
+  if (!sub) return;
+
+  $('edit-id').value = sub.id;
+  $('edit-department').value = sub.department || '';
+  $('edit-year').value = sub.year || '1st Year';
+  $('edit-semester').value = sub.semester || 'Spring';
+  $('edit-subject').value = sub.subject || '';
+  $('edit-exam-type').value = sub.exam_type || 'Midterm';
+  $('edit-topic').value = sub.topic || '';
+  $('edit-course-code').value = sub.course_code || '';
+  $('edit-title').value = sub.title || '';
+  $('edit-description').value = sub.description || '';
+
+  const statusBox = $('edit-status-box');
+  statusBox.className = 'status-box hidden';
+  statusBox.textContent = '';
+
+  openModal('edit-modal');
+}
+
+async function handleEditSubmit(event) {
+  event.preventDefault();
+  const submissionId = $('edit-id').value;
+  const submitBtn = $('edit-submit-btn');
+  const statusBox = $('edit-status-box');
+
+  submitBtn.disabled = true;
+  try {
+    const payload = {
+      department: $('edit-department').value.trim(),
+      year: $('edit-year').value.trim(),
+      semester: $('edit-semester').value.trim(),
+      subject: $('edit-subject').value.trim(),
+      exam_type: $('edit-exam-type').value.trim(),
+      topic: $('edit-topic').value.trim(),
+      course_code: $('edit-course-code').value.trim(),
+      title: $('edit-title').value.trim(),
+      description: $('edit-description').value.trim() || null,
+    };
+
+    const { error } = await supabase
+      .from('submissions')
+      .update(payload)
+      .eq('id', submissionId);
+
+    if (error) throw new Error(error.message);
+
+    closeModal('edit-modal');
+    showToast('Submission updated.', 'success');
+    await loadAllData();
+  } catch (err) {
+    statusBox.textContent = err.message || 'Failed to update submission.';
+    statusBox.className = 'status-box error';
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+function requestDeleteSubmission(submissionId) {
+  const sub = state.submissions.find((s) => s.id === submissionId);
+  if (!sub) return;
+
+  openConfirmModal({
+    title: 'Delete Submission',
+    message: `Are you sure you want to delete "${sub.title}"? This action cannot be undone.`,
+    confirmLabel: 'Delete',
+    onConfirm: async () => {
+      const { error } = await supabase
+        .from('submissions')
+        .delete()
+        .eq('id', submissionId);
+
+      if (error) {
+        showToast(`Delete failed: ${error.message}`, 'error');
+        return;
+      }
+      showToast('Submission deleted.', 'success');
+      await loadAllData();
+    },
+  });
+}
+
+async function togglePinSubmission(submissionId) {
+  if (!isAdmin()) return;
+  const sub = state.submissions.find((s) => s.id === submissionId);
+  if (!sub) return;
+
+  const nextPinned = !sub.is_pinned;
+  const { error } = await supabase
+    .from('submissions')
+    .update({ is_pinned: nextPinned })
+    .eq('id', submissionId);
+
+  if (error) {
+    showToast(`Failed to update pin status: ${error.message}`, 'error');
+    return;
+  }
+
+  showToast(nextPinned ? 'Pinned to Dashboard.' : 'Unpinned from Dashboard.', 'success');
+  await loadAllData();
+}
+
+// ==================== UPVOTES ====================
+async function toggleUpvote(submissionId) {
+  if (!state.user) {
+    showToast('Sign in with Google to upvote submissions.', 'info');
+    return;
+  }
+
+  const sub = state.submissions.find((s) => s.id === submissionId) ||
+              state.pinnedSubmissions.find((s) => s.id === submissionId);
+  if (!sub) return;
+
+  if (sub.user_id === state.user.id) {
+    showToast('You cannot upvote your own submission.', 'info');
+    return;
+  }
+
+  if (state.upvotingIds.has(submissionId)) return;
+  state.upvotingIds.add(submissionId);
+
+  const currentlyUpvoted = state.userUpvotes.has(submissionId);
+  const delta = currentlyUpvoted ? -1 : 1;
+
+  try {
+    if (currentlyUpvoted) {
+      const { error } = await supabase
+        .from('upvotes')
+        .delete()
+        .eq('user_id', state.user.id)
+        .eq('submission_id', submissionId);
+      if (error) throw error;
+      state.userUpvotes.delete(submissionId);
+    } else {
+      const { error } = await supabase
+        .from('upvotes')
+        .insert({ user_id: state.user.id, submission_id: submissionId });
+      if (error) throw error;
+      state.userUpvotes.add(submissionId);
+    }
+
+    // Update local state live across both lists
+    [state.submissions, state.pinnedSubmissions].forEach((list) => {
+      const target = list.find((item) => item.id === submissionId);
+      if (target) {
+        target.upvotes_count = Math.max(0, Number(target.upvotes_count || 0) + delta);
+      }
+    });
+
+    renderAllViews();
+
+    if (state.activeViewerSubmission?.id === submissionId) {
+      updateViewerUpvoteUI(state.activeViewerSubmission);
+    }
+  } catch (err) {
+    showToast(`Upvote failed: ${err.message}`, 'error');
+  } finally {
+    state.upvotingIds.delete(submissionId);
+  }
+}
+
+function updateViewerUpvoteUI(sub) {
+  const btn = $('viewer-upvote-btn');
+  const isUpvoted = state.userUpvotes.has(sub.id);
+  const isOwner = state.user && sub.user_id === state.user.id;
+  btn.classList.toggle('upvoted', isUpvoted);
+  btn.disabled = Boolean(isOwner);
+  btn.title = isOwner ? 'You cannot upvote your own submission' : 'Toggle upvote';
+  $('viewer-upvote-count').textContent = String(Number(sub.upvotes_count || 0));
+}
+
+// ==================== FILE / CODE VIEWER ====================
+async function trackDownloadCount(sub) {
+  try {
+    const nextCount = Number(sub.downloads_count || 0) + 1;
+    await supabase
+      .from('submissions')
+      .update({ downloads_count: nextCount })
+      .eq('id', sub.id);
+    sub.downloads_count = nextCount;
+  } catch {
+    // Non-fatal if RLS prevents updating others' download counter
+  }
+}
+
+function openViewerModal(submissionId) {
+  const sub = state.submissions.find((s) => s.id === submissionId) ||
+              state.pinnedSubmissions.find((s) => s.id === submissionId);
+  if (!sub) return;
+
+  state.activeViewerSubmission = sub;
+
+  const typeBadge = $('viewer-type-badge');
+  typeBadge.textContent = getFileLabel(sub.file_type);
+  typeBadge.className = `type-badge type-${sub.file_type}`;
+
+  $('viewer-course-badge').textContent = sub.course_code || 'DIU';
+  $('viewer-exam-badge').textContent = sub.exam_type || 'Exam';
+  $('viewer-pinned-badge').classList.toggle('hidden', !sub.is_pinned);
+
+  $('viewer-title').textContent = sub.title;
+  $('viewer-hierarchy').textContent = [
+    sub.department,
+    sub.year,
+    sub.semester,
+    sub.subject,
+    sub.exam_type,
+    sub.topic,
+  ].filter(Boolean).join(' > ');
+
+  $('viewer-author-name').textContent = getAuthorName(sub);
+  $('viewer-date').textContent = formatDate(sub.created_at);
+  $('viewer-size').textContent = formatBytes(sub.file_size_bytes);
+
+  const descEl = $('viewer-description');
+  if (sub.description) {
+    descEl.textContent = sub.description;
+    descEl.classList.remove('hidden');
+  } else {
+    descEl.classList.add('hidden');
+  }
+
+  updateViewerUpvoteUI(sub);
+
+  const isPdf = sub.file_type === 'pdf';
+  $('viewer-pdf-container').classList.toggle('hidden', !isPdf);
+  $('viewer-pdf-open-btn').classList.toggle('hidden', !isPdf);
+
+  $('viewer-code-container').classList.toggle('hidden', isPdf);
+  $('viewer-copy-btn').classList.toggle('hidden', isPdf);
+  $('viewer-download-code-btn').classList.toggle('hidden', isPdf);
+
+  if (isPdf) {
+    const pdfUrl = buildR2Url(sub.r2_key);
+    $('viewer-pdf-iframe').src = pdfUrl;
+    $('viewer-pdf-open-btn').href = pdfUrl;
+  } else {
+    const codeText = sub.code_content || '';
+    const codeEl = $('viewer-code-block');
+    codeEl.removeAttribute('data-highlighted');
+    codeEl.className = `language-${getHljsLanguage(sub.file_type)}`;
+    codeEl.textContent = codeText;
+
+    if (window.hljs) {
+      window.hljs.highlightElement(codeEl);
+    }
+
+    const lineCount = Math.max(1, codeText.split('\n').length);
+    const lineNumbers = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n');
+    $('viewer-line-numbers').textContent = lineNumbers;
+
+    // Reset copy button label
+    $('viewer-copy-btn').querySelector('span').textContent = 'Copy Code';
+  }
+
+  openModal('viewer-modal');
+}
+
+async function copyViewerCode() {
+  const sub = state.activeViewerSubmission;
+  if (!sub || sub.file_type === 'pdf') return;
+
+  const text = sub.code_content || '';
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+    }
+
+    const labelSpan = $('viewer-copy-btn').querySelector('span');
+    labelSpan.textContent = 'Copied!';
+    setTimeout(() => {
+      labelSpan.textContent = 'Copy Code';
+    }, 2000);
+  } catch {
+    showToast('Could not copy to clipboard.', 'error');
+  }
+}
+
+function downloadViewerCode() {
+  const sub = state.activeViewerSubmission;
+  if (!sub || sub.file_type === 'pdf') return;
+
+  const slug = (sub.title || 'diu-code')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'diu-code';
+
+  const blob = new Blob([sub.code_content || ''], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${slug}.${sub.file_type}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  trackDownloadCount(sub);
+}
+
+// ==================== EVENT WIRING ====================
+function setupEventListeners() {
+  // Avatar fallback handler without inline scripts
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img && img.tagName === 'IMG' && img.dataset.avatarName && !img.dataset.fallbackApplied) {
+      img.dataset.fallbackApplied = '1';
+      img.src = makeInitialsAvatar(img.dataset.avatarName);
+    }
+  }, true);
+
+  // Theme toggle
+  $('theme-toggle-btn').addEventListener('click', toggleTheme);
+
+  // Mobile drawer
+  $('mobile-menu-btn').addEventListener('click', openMobileDrawer);
+  $('close-drawer-btn').addEventListener('click', closeMobileDrawer);
+  $('drawer-backdrop').addEventListener('click', closeMobileDrawer);
+
+  // Navigation buttons
+  document.addEventListener('click', (e) => {
+    const navTrigger = e.target.closest('[data-nav]');
+    if (navTrigger) {
+      e.preventDefault();
+      switchView(navTrigger.dataset.nav);
+      return;
+    }
+
+    // Modal close buttons / backdrops
+    const closeTrigger = e.target.closest('[data-close-modal]');
+    if (closeTrigger) {
+      closeModal(closeTrigger.dataset.closeModal);
+      return;
+    }
+
+    // Explorer breadcrumb clicks
+    const crumbBtn = e.target.closest('[data-crumb-depth]');
+    if (crumbBtn) {
+      const targetDepth = Number(crumbBtn.dataset.crumbDepth);
+      if (targetDepth < 0) {
+        resetExplorer();
+      } else {
+        setExplorerLevel(targetDepth, state.explorerPath[HIERARCHY_LEVELS[targetDepth].key]);
+      }
+      return;
+    }
+
+    // Explorer folder card clicks
+    const folderBtn = e.target.closest('[data-folder-depth]');
+    if (folderBtn) {
+      const depth = Number(folderBtn.dataset.folderDepth);
+      const name = folderBtn.dataset.folderName;
+      setExplorerLevel(depth, name);
+      return;
+    }
+
+    // Submission card / table actions
+    const actionEl = e.target.closest('[data-action]');
+    if (actionEl) {
+      const action = actionEl.dataset.action;
+      const id = actionEl.dataset.id;
+      if (action === 'open') openViewerModal(id);
+      else if (action === 'upvote') toggleUpvote(id);
+      else if (action === 'pin') togglePinSubmission(id);
+      else if (action === 'delete') requestDeleteSubmission(id);
+      else if (action === 'edit') openEditModal(id);
+    }
+  });
+
+  // Keyboard accessibility for card-body
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const openModals = document.querySelectorAll('.modal:not(.hidden)');
+      if (openModals.length) {
+        closeModal(openModals[openModals.length - 1].id);
+      }
+      closeMobileDrawer();
+      $('user-dropdown').classList.add('hidden');
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.card-body[data-action="open"]')) {
+      e.preventDefault();
+      openViewerModal(e.target.dataset.id);
+    }
+  });
+
+  // User dropdown toggle
+  $('user-pill-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = $('user-dropdown');
+    const willOpen = menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !willOpen);
+    $('user-pill-btn').setAttribute('aria-expanded', String(willOpen));
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#user-menu-wrapper')) {
+      $('user-dropdown').classList.add('hidden');
+      $('user-pill-btn').setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  // Auth buttons
+  $('auth-signin-btn').addEventListener('click', signInWithGoogle);
+  $('drawer-signin-btn').addEventListener('click', signInWithGoogle);
+  $('auth-signout-btn').addEventListener('click', signOut);
+  $('drawer-signout-btn').addEventListener('click', signOut);
+
+  // Domain banner dismiss
+  $('dismiss-banner-btn').addEventListener('click', () => {
+    state.bannerDismissed = true;
+    $('domain-banner').classList.add('hidden');
+  });
+
+  // Upload triggers
+  $('open-upload-btn').addEventListener('click', openUploadModal);
+  $('drawer-upload-btn').addEventListener('click', () => {
+    closeMobileDrawer();
+    openUploadModal();
+  });
+  $('profile-upload-btn').addEventListener('click', openUploadModal);
+
+  // Search & Dashboard Filter Pills
+  let searchTimer = null;
+  $('global-search-input').addEventListener('input', (e) => {
+    const val = e.target.value;
+    $('clear-search-btn').classList.toggle('hidden', !val);
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.searchQuery = val;
+      renderDashboard();
+    }, 150);
+  });
+
+  $('clear-search-btn').addEventListener('click', () => {
+    $('global-search-input').value = '';
+    $('clear-search-btn').classList.add('hidden');
+    state.searchQuery = '';
+    renderDashboard();
+  });
+
+  $('file-type-pills').addEventListener('click', (e) => {
+    const pill = e.target.closest('.pill[data-type]');
+    if (!pill) return;
+    state.fileTypeFilter = pill.dataset.type;
+    $('file-type-pills').querySelectorAll('.pill').forEach((p) => {
+      p.classList.toggle('active', p === pill);
+    });
+    renderDashboard();
+  });
+
+  // Explorer controls
+  $('explorer-back-btn').addEventListener('click', () => {
+    const depth = getExplorerDepth();
+    if (depth > 0) {
+      state.explorerPath[HIERARCHY_LEVELS[depth - 1].key] = null;
+      renderExplorer();
+    }
+  });
+
+  $('explorer-reset-btn').addEventListener('click', resetExplorer);
+
+  $('explorer-type-pills').addEventListener('click', (e) => {
+    const pill = e.target.closest('.pill[data-type]');
+    if (!pill) return;
+    state.explorerTypeFilter = pill.dataset.type;
+    renderExplorer();
+  });
+
+  // Admin sub-tabs
+  document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.adminTab = btn.dataset.adminTab;
+      renderAdmin();
+    });
+  });
+
+  // File Dropzone UI
+  const dropzone = $('file-dropzone');
+  const fileInput = $('up-file');
+
+  const updateSelectedFileLabel = (file) => {
+    if (!file) {
+      $('selected-file-label').innerHTML = '<strong>Click to browse</strong> or drag &amp; drop a file here';
+      return;
+    }
+    $('selected-file-label').innerHTML = `<strong>${escapeHtml(file.name)}</strong> (${formatBytes(file.size)})`;
+  };
+
+  fileInput.addEventListener('change', () => updateSelectedFileLabel(fileInput.files?.[0]));
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer?.files?.length) {
+      fileInput.files = e.dataTransfer.files;
+      updateSelectedFileLabel(fileInput.files[0]);
+    }
+  });
+
+  // Forms
+  $('upload-form').addEventListener('submit', handleUploadSubmit);
+  $('edit-form').addEventListener('submit', handleEditSubmit);
+
+  // Viewer actions
+  $('viewer-upvote-btn').addEventListener('click', () => {
+    if (state.activeViewerSubmission) {
+      toggleUpvote(state.activeViewerSubmission.id);
+    }
+  });
+  $('viewer-copy-btn').addEventListener('click', copyViewerCode);
+  $('viewer-download-code-btn').addEventListener('click', downloadViewerCode);
+  $('viewer-pdf-open-btn').addEventListener('click', () => {
+    if (state.activeViewerSubmission) {
+      trackDownloadCount(state.activeViewerSubmission);
+    }
+  });
+
+  // Confirm modal
+  $('confirm-accept-btn').addEventListener('click', async () => {
+    const action = state.confirmAction;
+    state.confirmAction = null;
+    closeModal('confirm-modal');
+    if (typeof action === 'function') {
+      await action();
+    }
+  });
+}
+
+// ==================== INITIALIZATION ====================
+async function initApp() {
+  initTheme();
+  setupEventListeners();
+
+  // Handle initial hash route
+  const initialHash = window.location.hash.replace('#', '');
+  if (['dashboard', 'explorer', 'leaderboard', 'profile', 'admin'].includes(initialHash)) {
+    state.currentView = initialHash;
+  }
+
+  // Subscribe to auth state changes
+  supabase.auth.onAuthStateChange(async (_event, session) => {
+    state.session = session;
+    state.user = session?.user || null;
+
+    if (state.user) {
+      await Promise.all([
+        fetchUserProfile(state.user),
+        fetchUserUpvotes(state.user),
+      ]);
+    } else {
+      state.profile = null;
+      state.userUpvotes.clear();
+    }
+
+    updateAuthUI();
+    renderAllViews();
+  });
+
+  // Initial session hydration
+  const { data: { session } } = await supabase.auth.getSession();
+  state.session = session;
+  state.user = session?.user || null;
+
+  if (state.user) {
+    await Promise.all([
+      fetchUserProfile(state.user),
+      fetchUserUpvotes(state.user),
+    ]);
+  }
+
+  updateAuthUI();
+  switchView(state.currentView);
+  await loadAllData();
+}
+
+initApp();
