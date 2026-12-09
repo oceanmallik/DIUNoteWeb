@@ -168,6 +168,28 @@ code, .mono-text, .mono-pill {
   font-weight: 600;
 }
 
+.btn-explore {
+  background: var(--accent-soft);
+  border-color: rgba(62, 207, 142, 0.45);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.btn-explore svg:first-child {
+  color: var(--accent);
+}
+
+.btn-explore:hover:not(:disabled) {
+  background: rgba(62, 207, 142, 0.2);
+  border-color: var(--accent);
+}
+
+.explore-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
 .full-width {
   width: 100%;
 }
