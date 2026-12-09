@@ -42,7 +42,7 @@ const TOTAL_UPLOAD_LIMIT = 50;
 
 const DEFAULT_DEPARTMENTS = ['SWE', 'CSE', 'EEE', 'BBA'];
 const YEAR_ORDER = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
-const SEMESTER_ORDER = ['Spring', 'Summer', 'Fall'];
+const SEMESTER_ORDER = ['1st Semester', '2nd Semester', '3rd Semester'];
 const EXAM_ORDER = ['Midterm', 'Final'];
 
 const HIERARCHY_LEVELS = [
@@ -1225,7 +1225,7 @@ function openEditModal(submissionId) {
   $('edit-id').value = sub.id;
   $('edit-department').value = sub.department || '';
   $('edit-year').value = sub.year || '1st Year';
-  $('edit-semester').value = sub.semester || 'Spring';
+  $('edit-semester').value = sub.semester || '1st Semester';
   $('edit-subject').value = sub.subject || '';
   $('edit-exam-type').value = sub.exam_type || 'Midterm';
   $('edit-topic').value = sub.topic || '';
