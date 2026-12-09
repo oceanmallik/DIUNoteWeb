@@ -46,12 +46,12 @@ const SEMESTER_ORDER = ['1st Semester', '2nd Semester', '3rd Semester'];
 const EXAM_ORDER = ['Midterm', 'Final'];
 
 const HIERARCHY_LEVELS = [
-  { key: 'department', label: 'Department', stepLabel: 'Level 1 of 6 • Select Department' },
-  { key: 'year', label: 'Year', stepLabel: 'Level 2 of 6 • Select Year' },
-  { key: 'semester', label: 'Semester', stepLabel: 'Level 3 of 6 • Select Semester' },
-  { key: 'subject', label: 'Subject', stepLabel: 'Level 4 of 6 • Select Subject' },
-  { key: 'exam_type', label: 'Exam Type', stepLabel: 'Level 5 of 6 • Select Midterm / Final' },
-  { key: 'topic', label: 'Topic', stepLabel: 'Level 6 of 6 • Select Topic' },
+  { key: 'department', label: 'Department', stepLabel: 'Department' },
+  { key: 'year', label: 'Year', stepLabel: 'Year' },
+  { key: 'semester', label: 'Semester', stepLabel: 'Semester' },
+  { key: 'subject', label: 'Subject', stepLabel: 'Subject' },
+  { key: 'exam_type', label: 'Exam Type', stepLabel: 'Exam Type' },
+  { key: 'topic', label: 'Topic', stepLabel: 'Topic' },
 ];
 
 // ==================== APPLICATION STATE ====================
@@ -68,6 +68,7 @@ const state = {
   isLoadingData: true,
 
   currentView: 'dashboard',
+  dashboardViewMode: 'grid',
   searchQuery: '',
   fileTypeFilter: 'all',
 
@@ -133,8 +134,8 @@ function getFileLabel(fileType) {
   switch (fileType) {
     case 'pdf': return 'PDF';
     case 'c': return 'C';
-    case 'cpp': return 'C++';
-    case 'py': return 'Python';
+    case 'cpp': return 'CPP';
+    case 'py': return 'PY';
     case 'sql': return 'SQL';
     default: return String(fileType || 'FILE').toUpperCase();
   }
@@ -187,8 +188,7 @@ function showToast(message, variant = 'info') {
 // ==================== THEME MANAGEMENT ====================
 function initTheme() {
   const saved = localStorage.getItem('diu-notes-theme');
-  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const theme = saved || (prefersDark ? 'dark' : 'light');
+  const theme = saved || 'dark';
   applyTheme(theme);
 }
 
@@ -545,7 +545,7 @@ function switchView(viewName) {
   });
 
   document.querySelectorAll('[data-nav]').forEach((btn) => {
-    if (btn.classList.contains('nav-link') || btn.classList.contains('drawer-link')) {
+    if (btn.classList.contains('sidebar-link')) {
       btn.classList.toggle('active', btn.dataset.nav === viewName);
     }
   });
@@ -565,62 +565,54 @@ function buildSubmissionCardHtml(sub) {
   const authorName = getAuthorName(sub);
   const isUpvoted = state.userUpvotes.has(sub.id);
   const isOwner = state.user && sub.user_id === state.user.id;
-  const adminControls = isAdmin()
-    ? `
-      <div class="admin-card-controls">
-        <button class="mini-action-btn" type="button" data-action="pin" data-id="${escapeHtml(sub.id)}">
-          ${sub.is_pinned ? 'Unpin' : 'Pin'}
-        </button>
-        <button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(sub.id)}">
-          Delete
-        </button>
-      </div>
-    `
+
+  const pinBtn = isAdmin()
+    ? `<button class="mini-action-btn ${sub.is_pinned ? 'active' : ''}" type="button" data-action="pin" data-id="${escapeHtml(sub.id)}">${sub.is_pinned ? 'Unpin' : 'Pin'}</button>`
+    : '';
+  const deleteBtn = (isAdmin() || isOwner)
+    ? `<button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(sub.id)}">Delete</button>`
     : '';
 
-  const pathText = [sub.department, sub.year, sub.semester, sub.subject, sub.exam_type, sub.topic]
+  const pathLine = [sub.course_code || 'DIU', sub.exam_type || 'Exam', sub.subject]
     .filter(Boolean)
-    .join(' / ');
+    .join(' · ');
 
   return `
-    <article class="submission-card ${sub.is_pinned ? 'is-pinned' : ''}" data-submission-id="${escapeHtml(sub.id)}">
-      <div class="card-top">
-        <div class="card-badges">
-          <span class="type-badge type-${escapeHtml(sub.file_type)}">${escapeHtml(fileLabel)}</span>
-          <span class="course-pill">${escapeHtml(sub.course_code || 'DIU')}</span>
-          <span class="exam-pill">${escapeHtml(sub.exam_type || 'Exam')}</span>
+    <article class="submission-card" data-submission-id="${escapeHtml(sub.id)}">
+      <div class="card-row-top">
+        <button class="card-title-btn" type="button" data-action="open" data-id="${escapeHtml(sub.id)}" title="${escapeHtml(sub.title)}">
+          ${escapeHtml(sub.title)}
+        </button>
+        <div class="card-row-actions">
+          ${pinBtn}
+          ${deleteBtn}
         </div>
-        ${sub.is_pinned ? '<span class="pinned-pill">Pinned</span>' : ''}
       </div>
 
-      <div class="card-body" data-action="open" data-id="${escapeHtml(sub.id)}" role="button" tabindex="0">
-        <h3 class="card-title">${escapeHtml(sub.title)}</h3>
-        <p class="card-desc">${escapeHtml(sub.description || 'No description provided.')}</p>
-        <div class="card-path" title="${escapeHtml(pathText)}">${escapeHtml(pathText)}</div>
+      <div class="card-path-line" data-action="open" data-id="${escapeHtml(sub.id)}" title="${escapeHtml(pathLine)}">
+        ${escapeHtml(pathLine)}
       </div>
 
-      <div class="card-footer">
-        <div class="card-author">
-          <strong>${escapeHtml(authorName)}</strong>
-          <span>${formatDate(sub.created_at)} &bull; ${formatBytes(sub.file_size_bytes)}</span>
+      <div class="card-row-bottom">
+        <div class="card-pills">
+          <span class="mono-pill">${escapeHtml(fileLabel)}</span>
+          <span class="mono-pill">${formatBytes(sub.file_size_bytes)}</span>
+          ${sub.is_pinned ? '<span class="mono-pill accent">PINNED</span>' : ''}
         </div>
-        <div class="card-actions">
+        <div class="card-meta-right">
+          <span class="card-author-name" title="${escapeHtml(authorName)}">${escapeHtml(authorName)}</span>
           <button
             class="upvote-btn ${isUpvoted ? 'upvoted' : ''}"
             type="button"
             data-action="upvote"
             data-id="${escapeHtml(sub.id)}"
-            ${isOwner ? 'disabled title="You cannot upvote your own submission"' : 'title="Upvote this resource"'}
+            ${isOwner ? 'disabled title="Cannot upvote own submission"' : 'title="Upvote"'}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="18 15 12 9 6 15"/></svg>
+            <span>&#9650;</span>
             <span>${Number(sub.upvotes_count || 0)}</span>
-          </button>
-          <button class="btn btn-outline btn-sm" type="button" data-action="open" data-id="${escapeHtml(sub.id)}">
-            ${sub.file_type === 'pdf' ? 'View PDF' : 'View Code'}
           </button>
         </div>
       </div>
-      ${adminControls}
     </article>
   `;
 }
@@ -646,39 +638,60 @@ function renderDashboard() {
   $('stat-pinned-files').textContent = String(state.pinnedSubmissions.length);
   $('stat-contributors').textContent = String(state.leaderboardProfiles.length);
 
+  // Overview user quotas
+  const overviewQuotasEl = $('overview-user-quotas');
+  if (state.user) {
+    overviewQuotasEl.classList.remove('hidden');
+    const mySubs = state.submissions.filter((s) => s.user_id === state.user.id);
+    const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+    const dailyCount = mySubs.filter((s) => new Date(s.created_at).getTime() >= cutoff24h).length;
+    const totalCount = mySubs.length;
+
+    if (isAdmin()) {
+      $('overview-daily-text').textContent = 'Unlimited';
+      $('overview-total-text').textContent = 'Unlimited';
+      $('overview-daily-bar').style.width = '100%';
+      $('overview-total-bar').style.width = '100%';
+    } else {
+      $('overview-daily-text').textContent = `${dailyCount} / ${DAILY_UPLOAD_LIMIT}`;
+      $('overview-total-text').textContent = `${totalCount} / ${TOTAL_UPLOAD_LIMIT}`;
+      $('overview-daily-bar').style.width = `${Math.min(100, (dailyCount / DAILY_UPLOAD_LIMIT) * 100)}%`;
+      $('overview-total-bar').style.width = `${Math.min(100, (totalCount / TOTAL_UPLOAD_LIMIT) * 100)}%`;
+    }
+  } else {
+    overviewQuotasEl.classList.add('hidden');
+  }
+
+  // Apply Grid vs List mode
+  const isList = state.dashboardViewMode === 'list';
+  $('pinned-grid').classList.toggle('list-mode', isList);
+  $('dashboard-feed-grid').classList.toggle('list-mode', isList);
+  $('view-mode-grid').classList.toggle('active', !isList);
+  $('view-mode-list').classList.toggle('active', isList);
+
   const q = state.searchQuery;
   const type = state.fileTypeFilter;
   const isFiltering = Boolean(q.trim()) || type !== 'all';
 
   const filteredPinned = state.pinnedSubmissions.filter((s) => matchesFilter(s, q, type));
-  if (filteredPinned.length === 0) {
-    $('pinned-grid').innerHTML = `
-      <div class="empty-state">
-        <h3>${isFiltering ? 'No matching pinned guides' : 'No pinned guides yet'}</h3>
-        <p>${isFiltering ? 'Try clearing your search or selecting All file types.' : 'Admins can pin important exam guides and notes here.'}</p>
-      </div>
-    `;
-  } else {
-    $('pinned-grid').innerHTML = filteredPinned.map(buildSubmissionCardHtml).join('');
+  const showPinnedSection = filteredPinned.length > 0 || isAdmin();
+  $('pinned-section').classList.toggle('hidden', !showPinnedSection);
+
+  if (showPinnedSection) {
+    if (filteredPinned.length === 0) {
+      $('pinned-grid').innerHTML = '<div class="empty-state">No pinned files</div>';
+    } else {
+      $('pinned-grid').innerHTML = filteredPinned.map(buildSubmissionCardHtml).join('');
+    }
   }
 
   const filteredFeed = state.submissions.filter((s) => matchesFilter(s, q, type));
   const displayedFeed = isFiltering ? filteredFeed : filteredFeed.slice(0, 12);
 
-  $('feed-section-title').textContent = isFiltering
-    ? `Search Results (${filteredFeed.length})`
-    : 'Recent Notes & Code';
-  $('feed-section-desc').textContent = isFiltering
-    ? 'Matching resources across title, course code, subject, and topic.'
-    : 'Latest academic materials uploaded by DIU students.';
+  $('feed-section-title').textContent = isFiltering ? 'Results' : 'Recent';
 
   if (displayedFeed.length === 0) {
-    $('dashboard-feed-grid').innerHTML = `
-      <div class="empty-state">
-        <h3>No resources found</h3>
-        <p>No notes or code submissions match your current search or filter.</p>
-      </div>
-    `;
+    $('dashboard-feed-grid').innerHTML = '<div class="empty-state">No files found</div>';
   } else {
     $('dashboard-feed-grid').innerHTML = displayedFeed.map(buildSubmissionCardHtml).join('');
   }
@@ -739,11 +752,11 @@ function renderExplorer() {
   // Build Breadcrumb Trail
   const crumbs = [];
   if (depth === 0) {
-    crumbs.push(`<li class="breadcrumb-item"><span class="breadcrumb-current">All Departments</span></li>`);
+    crumbs.push(`<li class="breadcrumb-item"><span class="breadcrumb-current">All</span></li>`);
   } else {
     crumbs.push(`
       <li class="breadcrumb-item">
-        <button class="breadcrumb-btn" type="button" data-crumb-depth="-1">All Departments</button>
+        <button class="breadcrumb-btn" type="button" data-crumb-depth="-1">All</button>
       </li>
     `);
   }
@@ -825,50 +838,31 @@ function renderExplorer() {
     const sortedFolders = sortFolderNames(groups.keys(), level.key);
 
     if (sortedFolders.length === 0) {
-      $('explorer-grid').innerHTML = `
-        <div class="empty-state">
-          <h3>No ${escapeHtml(level.label)} folders yet</h3>
-          <p>Submissions uploaded for this path will automatically create folders here.</p>
-        </div>
-      `;
+      $('explorer-grid').innerHTML = '<div class="empty-state">No folders</div>';
       return;
     }
 
-    const nextLevel = HIERARCHY_LEVELS[depth + 1];
     $('explorer-grid').innerHTML = sortedFolders
       .map((folderName) => {
         const items = groups.get(folderName) || [];
         const fileCount = items.length;
         const courseCode = fixedCourseCodeBySubject.get(folderName);
-
-        let subCountText = `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
-        if (depth === 3) {
-          subCountText = courseCode
-            ? `${escapeHtml(courseCode)}`
-            : `${fileCount} ${fileCount === 1 ? 'resource' : 'resources'}`;
-        } else if (nextLevel) {
-          const distinctNext = new Set(items.map((x) => (x[nextLevel.key] || '').trim()).filter(Boolean));
-          subCountText = `${distinctNext.size} ${nextLevel.label.toLowerCase()}${distinctNext.size === 1 ? '' : 's'} &bull; ${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
-        }
-
-        const badgeHtml = depth === 3
-          ? `<span class="resource-badge ${fileCount === 0 ? 'empty' : ''}">${fileCount} ${fileCount === 1 ? 'resource' : 'resources'}</span>`
-          : '';
+        const countLabel = `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
 
         return `
           <button class="folder-card" type="button" data-folder-depth="${depth}" data-folder-name="${escapeHtml(folderName)}">
             <div class="folder-card-left">
               <div class="folder-icon-box" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               </div>
               <div class="folder-info">
                 <div class="folder-name">${escapeHtml(folderName)}</div>
-                <div class="folder-meta">${subCountText}</div>
+                ${courseCode ? `<div class="folder-meta">${escapeHtml(courseCode)}</div>` : ''}
               </div>
             </div>
             <div class="folder-card-right">
-              ${badgeHtml}
-              <svg class="folder-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              <span class="mono-pill">${countLabel}</span>
+              <svg class="folder-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
             </div>
           </button>
         `;
@@ -885,15 +879,10 @@ function renderExplorer() {
       (s) => state.explorerTypeFilter === 'all' || s.file_type === state.explorerTypeFilter
     );
 
-    $('explorer-level-label').textContent = `Files in ${state.explorerPath.topic} (${filteredFiles.length})`;
+    $('explorer-level-label').textContent = `${state.explorerPath.topic} (${filteredFiles.length})`;
 
     if (filteredFiles.length === 0) {
-      $('explorer-grid').innerHTML = `
-        <div class="empty-state">
-          <h3>No files match this filter</h3>
-          <p>Switch back to "All" or upload a resource to this topic.</p>
-        </div>
-      `;
+      $('explorer-grid').innerHTML = '<div class="empty-state">No files found</div>';
       return;
     }
 
@@ -914,59 +903,32 @@ function renderLeaderboard() {
   const uploadCounts = getUploadCountsByUser();
   const sorted = [...state.leaderboardProfiles].sort((a, b) => Number(b.points || 0) - Number(a.points || 0));
 
-  const topThree = sorted.slice(0, 3);
-  if (topThree.length === 0) {
-    $('leaderboard-podium').innerHTML = '';
+  if (sorted.length === 0) {
     $('leaderboard-tbody').innerHTML = `
-      <tr><td colspan="5" style="text-align:center; padding:32px; color:var(--text-muted);">No contributors found yet.</td></tr>
+      <tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-secondary);">No contributors</td></tr>
     `;
     return;
   }
 
-  $('leaderboard-podium').innerHTML = topThree
-    .map((p, idx) => {
-      const rank = idx + 1;
-      const badgeClass = rank === 1 ? 'gold' : rank === 2 ? 'silver' : 'bronze';
-      const name = p.full_name || 'DIU Contributor';
-      const avatar = getSafeAvatar(p.avatar_url, name);
-      const uploads = uploadCounts.get(p.id) || 0;
-
-      return `
-        <div class="podium-card rank-${rank}">
-          <span class="rank-badge ${badgeClass}">#${rank}</span>
-          <img class="avatar-lg" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
-          <div>
-            <h3>${escapeHtml(name)}</h3>
-            <p style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">${uploads} uploads</p>
-          </div>
-          <div class="profile-points-chip" style="margin-top:0;">
-            <strong>${Number(p.points || 0)}</strong> points
-          </div>
-        </div>
-      `;
-    })
-    .join('');
-
   $('leaderboard-tbody').innerHTML = sorted
     .map((p, idx) => {
       const rank = idx + 1;
-      const badgeClass = rank === 1 ? 'gold' : rank === 2 ? 'silver' : rank === 3 ? 'bronze' : '';
       const name = p.full_name || 'DIU Contributor';
       const avatar = getSafeAvatar(p.avatar_url, name);
       const uploads = uploadCounts.get(p.id) || 0;
 
       return `
         <tr>
-          <td><span class="rank-badge ${badgeClass}">#${rank}</span></td>
+          <td class="mono-text">#${rank}</td>
           <td>
             <div class="table-user">
               <img class="avatar-sm" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
-              <strong>${escapeHtml(name)}</strong>
+              <span>${escapeHtml(name)}</span>
             </div>
           </td>
-          <td><span class="role-badge ${p.role === 'admin' ? 'admin' : ''}">${escapeHtml(p.role || 'user')}</span></td>
+          <td><span class="mono-pill ${p.role === 'admin' ? 'accent' : ''}">${escapeHtml(p.role || 'user')}</span></td>
           <td class="num-col">${uploads}</td>
-          <td class="num-col"><strong>${Number(p.points || 0)}</strong></td>
+          <td class="num-col">${Number(p.points || 0)}</td>
         </tr>
       `;
     })
@@ -991,7 +953,7 @@ function renderProfile() {
   $('profile-email').textContent = email;
   const roleBadge = $('profile-role-badge');
   roleBadge.textContent = role;
-  roleBadge.className = `role-badge ${role === 'admin' ? 'admin' : ''}`;
+  roleBadge.className = `mono-pill ${role === 'admin' ? 'accent' : ''}`;
   $('profile-points').textContent = String(points);
 
   const mySubmissions = state.submissions.filter((s) => s.user_id === state.user.id);
@@ -1004,15 +966,15 @@ function renderProfile() {
   $('quota-bars').classList.toggle('hidden', adminUser);
 
   if (!adminUser) {
-    $('quota-daily-text').textContent = `${uploadsLast24h} / ${DAILY_UPLOAD_LIMIT} uploads used in last 24h`;
-    $('quota-total-text').textContent = `${totalUploads} / ${TOTAL_UPLOAD_LIMIT} total uploads`;
+    $('quota-daily-text').textContent = `${uploadsLast24h} / ${DAILY_UPLOAD_LIMIT}`;
+    $('quota-total-text').textContent = `${totalUploads} / ${TOTAL_UPLOAD_LIMIT}`;
     $('quota-daily-bar').style.width = `${Math.min(100, (uploadsLast24h / DAILY_UPLOAD_LIMIT) * 100)}%`;
     $('quota-total-bar').style.width = `${Math.min(100, (totalUploads / TOTAL_UPLOAD_LIMIT) * 100)}%`;
   }
 
   if (mySubmissions.length === 0) {
     $('profile-submissions-tbody').innerHTML = `
-      <tr><td colspan="6" style="text-align:center; padding:32px; color:var(--text-muted);">You haven't uploaded any notes or code yet.</td></tr>
+      <tr><td colspan="6" style="text-align:center; padding:24px; color:var(--text-secondary);">No submissions</td></tr>
     `;
     return;
   }
@@ -1023,13 +985,13 @@ function renderProfile() {
       return `
         <tr>
           <td>
-            <div style="font-weight:700;">${escapeHtml(s.title)}</div>
-            <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(s.course_code || '')}</div>
+            <div>${escapeHtml(s.title)}</div>
+            <div class="mono-text" style="font-size:11px; color:var(--text-secondary);">${escapeHtml(s.course_code || '')}</div>
           </td>
-          <td style="font-size:0.8rem; color:var(--text-secondary);">${escapeHtml(path)}</td>
-          <td><span class="type-badge type-${escapeHtml(s.file_type)}">${escapeHtml(getFileLabel(s.file_type))}</span></td>
+          <td style="font-size:12px; color:var(--text-secondary);">${escapeHtml(path)}</td>
+          <td><span class="mono-pill">${escapeHtml(getFileLabel(s.file_type))}</span></td>
           <td class="num-col">${Number(s.upvotes_count || 0)}</td>
-          <td style="white-space:nowrap;">${formatDate(s.created_at)}</td>
+          <td style="white-space:nowrap; color:var(--text-secondary);">${formatDate(s.created_at)}</td>
           <td class="actions-col">
             <button class="mini-action-btn" type="button" data-action="open" data-id="${escapeHtml(s.id)}">View</button>
             <button class="mini-action-btn" type="button" data-action="edit" data-id="${escapeHtml(s.id)}">Edit</button>
@@ -1062,26 +1024,26 @@ function renderAdmin() {
   if (isUploadsTab) {
     if (state.submissions.length === 0) {
       $('admin-uploads-tbody').innerHTML = `
-        <tr><td colspan="6" style="text-align:center; padding:32px; color:var(--text-muted);">No submissions yet.</td></tr>
+        <tr><td colspan="6" style="text-align:center; padding:24px; color:var(--text-secondary);">No submissions</td></tr>
       `;
     } else {
       $('admin-uploads-tbody').innerHTML = state.submissions
         .slice(0, 60)
         .map((s) => {
-          const path = `${s.department} • ${s.year} • ${s.semester} • ${s.subject} • ${s.exam_type}`;
+          const path = `${s.department} / ${s.year} / ${s.semester} / ${s.subject}`;
           return `
             <tr>
               <td>
-                <div style="font-weight:700;">${escapeHtml(s.title)}</div>
-                <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(s.course_code)} &bull; ${formatDate(s.created_at)}</div>
+                <div>${escapeHtml(s.title)}</div>
+                <div class="mono-text" style="font-size:11px; color:var(--text-secondary);">${escapeHtml(s.course_code)} &middot; ${formatDate(s.created_at)}</div>
               </td>
-              <td>${escapeHtml(getAuthorName(s))}</td>
-              <td style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(path)}</td>
-              <td><span class="type-badge type-${escapeHtml(s.file_type)}">${escapeHtml(getFileLabel(s.file_type))}</span></td>
-              <td>${s.is_pinned ? '<span class="pinned-pill">Pinned</span>' : '<span style="color:var(--text-muted); font-size:0.8rem;">Standard</span>'}</td>
+              <td style="color:var(--text-secondary);">${escapeHtml(getAuthorName(s))}</td>
+              <td style="font-size:12px; color:var(--text-secondary);">${escapeHtml(path)}</td>
+              <td><span class="mono-pill">${escapeHtml(getFileLabel(s.file_type))}</span></td>
+              <td>${s.is_pinned ? '<span class="mono-pill accent">PINNED</span>' : '<span style="color:var(--text-muted); font-size:12px;">—</span>'}</td>
               <td class="actions-col">
                 <button class="mini-action-btn" type="button" data-action="open" data-id="${escapeHtml(s.id)}">View</button>
-                <button class="mini-action-btn" type="button" data-action="pin" data-id="${escapeHtml(s.id)}">${s.is_pinned ? 'Unpin' : 'Pin'}</button>
+                <button class="mini-action-btn ${s.is_pinned ? 'active' : ''}" type="button" data-action="pin" data-id="${escapeHtml(s.id)}">${s.is_pinned ? 'Unpin' : 'Pin'}</button>
                 <button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(s.id)}">Delete</button>
               </td>
             </tr>
@@ -1100,14 +1062,14 @@ function renderAdmin() {
             <td>
               <div class="table-user">
                 <img class="avatar-sm" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
-                <strong>${escapeHtml(name)}</strong>
+                <span>${escapeHtml(name)}</span>
               </div>
             </td>
-            <td>${escapeHtml(p.email || '—')}</td>
-            <td><span class="role-badge ${p.role === 'admin' ? 'admin' : ''}">${escapeHtml(p.role || 'user')}</span></td>
+            <td style="color:var(--text-secondary);">${escapeHtml(p.email || '—')}</td>
+            <td><span class="mono-pill ${p.role === 'admin' ? 'accent' : ''}">${escapeHtml(p.role || 'user')}</span></td>
             <td class="num-col">${uploadCounts.get(p.id) || 0}</td>
             <td class="num-col">${Number(p.points || 0)}</td>
-            <td>${formatDate(p.created_at)}</td>
+            <td style="color:var(--text-secondary);">${formatDate(p.created_at)}</td>
           </tr>
         `;
       })
@@ -1115,7 +1077,7 @@ function renderAdmin() {
   } else if (isSubjectsTab) {
     if (state.subjects.length === 0) {
       $('admin-subjects-tbody').innerHTML = `
-        <tr><td colspan="6" style="text-align:center; padding:32px; color:var(--text-muted);">No fixed subjects added yet. Use the form above to add one.</td></tr>
+        <tr><td colspan="6" style="text-align:center; padding:24px; color:var(--text-secondary);">No subjects</td></tr>
       `;
     } else {
       const sortedSubjects = [...state.subjects].sort((a, b) => {
@@ -1269,7 +1231,7 @@ function openUploadModal() {
     return;
   }
   $('upload-form').reset();
-  $('selected-file-label').innerHTML = '<strong>Click to browse</strong> or drag &amp; drop a file here';
+  $('selected-file-label').textContent = 'Choose file or drag and drop';
   const statusBox = $('upload-status-box');
   statusBox.className = 'status-box hidden';
   statusBox.textContent = '';
@@ -1653,7 +1615,7 @@ function openViewerModal(submissionId) {
 
   const typeBadge = $('viewer-type-badge');
   typeBadge.textContent = getFileLabel(sub.file_type);
-  typeBadge.className = `type-badge type-${sub.file_type}`;
+  typeBadge.className = 'mono-pill';
 
   $('viewer-course-badge').textContent = sub.course_code || 'DIU';
   $('viewer-exam-badge').textContent = sub.exam_type || 'Exam';
@@ -1711,7 +1673,7 @@ function openViewerModal(submissionId) {
     $('viewer-line-numbers').textContent = lineNumbers;
 
     // Reset copy button label
-    $('viewer-copy-btn').querySelector('span').textContent = 'Copy Code';
+    $('viewer-copy-btn').querySelector('span').textContent = 'Copy';
   }
 
   openModal('viewer-modal');
@@ -1737,9 +1699,9 @@ async function copyViewerCode() {
     }
 
     const labelSpan = $('viewer-copy-btn').querySelector('span');
-    labelSpan.textContent = 'Copied!';
+    labelSpan.textContent = 'Copied';
     setTimeout(() => {
-      labelSpan.textContent = 'Copy Code';
+      labelSpan.textContent = 'Copy';
     }, 2000);
   } catch {
     showToast('Could not copy to clipboard.', 'error');
@@ -1837,8 +1799,14 @@ function setupEventListeners() {
     }
   });
 
-  // Keyboard accessibility for card-body
+  // Keyboard shortcuts (Ctrl+K / Cmd+K search, Escape modals)
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      switchView('dashboard');
+      $('global-search-input').focus();
+      return;
+    }
     if (e.key === 'Escape') {
       const openModals = document.querySelectorAll('.modal:not(.hidden)');
       if (openModals.length) {
@@ -1848,10 +1816,22 @@ function setupEventListeners() {
       $('user-dropdown').classList.add('hidden');
       return;
     }
-    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.card-body[data-action="open"]')) {
-      e.preventDefault();
-      openViewerModal(e.target.dataset.id);
-    }
+  });
+
+  // Topbar search trigger
+  $('global-search-trigger').addEventListener('click', () => {
+    switchView('dashboard');
+    $('global-search-input').focus();
+  });
+
+  // View mode toggle (Grid / List)
+  $('view-mode-grid').addEventListener('click', () => {
+    state.dashboardViewMode = 'grid';
+    renderDashboard();
+  });
+  $('view-mode-list').addEventListener('click', () => {
+    state.dashboardViewMode = 'list';
+    renderDashboard();
   });
 
   // User dropdown toggle
@@ -1951,10 +1931,10 @@ function setupEventListeners() {
 
   const updateSelectedFileLabel = (file) => {
     if (!file) {
-      $('selected-file-label').innerHTML = '<strong>Click to browse</strong> or drag &amp; drop a file here';
+      $('selected-file-label').textContent = 'Choose file or drag and drop';
       return;
     }
-    $('selected-file-label').innerHTML = `<strong>${escapeHtml(file.name)}</strong> (${formatBytes(file.size)})`;
+    $('selected-file-label').textContent = `${file.name} (${formatBytes(file.size)})`;
   };
 
   fileInput.addEventListener('change', () => updateSelectedFileLabel(fileInput.files?.[0]));
