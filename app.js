@@ -1577,7 +1577,8 @@ async function handleEditSubmit(event) {
 }
 
 function requestDeleteSubmission(submissionId) {
-  const sub = state.submissions.find((s) => s.id === submissionId);
+  const sub = state.submissions.find((s) => s.id === submissionId) ||
+              state.pinnedSubmissions.find((s) => s.id === submissionId);
   if (!sub) return;
 
   openConfirmModal({
@@ -1585,17 +1586,52 @@ function requestDeleteSubmission(submissionId) {
     message: `Are you sure you want to delete "${sub.title}"? This action cannot be undone.`,
     confirmLabel: 'Delete',
     onConfirm: async () => {
-      const { error } = await supabase
-        .from('submissions')
-        .delete()
-        .eq('id', submissionId);
+      try {
+        if (sub.file_type === 'pdf' && sub.r2_key && String(sub.r2_key).trim() !== '') {
+          const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+          if (sessionErr || !sessionData?.session?.access_token) {
+            throw new Error('Your session expired. Please sign in again.');
+          }
 
-      if (error) {
-        showToast(`Delete failed: ${error.message}`, 'error');
-        return;
+          const workerRes = await fetch(WORKER_URL, {
+            method: 'DELETE',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${sessionData.session.access_token}`,
+            },
+            body: JSON.stringify({
+              submissionId: sub.id,
+              r2Key: sub.r2_key,
+            }),
+          });
+
+          if (!workerRes.ok) {
+            let exactError = `Storage deletion failed (${workerRes.status})`;
+            const rawText = await workerRes.text();
+            try {
+              const parsed = JSON.parse(rawText);
+              exactError = parsed.error || parsed.message || rawText || exactError;
+            } catch {
+              if (rawText) exactError = rawText;
+            }
+            throw new Error(exactError);
+          }
+        }
+
+        const { error } = await supabase
+          .from('submissions')
+          .delete()
+          .eq('id', sub.id);
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        showToast('Submission deleted.', 'success');
+        await loadAllData();
+      } catch (err) {
+        showToast(`Delete failed: ${err.message}`, 'error');
       }
-      showToast('Submission deleted.', 'success');
-      await loadAllData();
     },
   });
 }
