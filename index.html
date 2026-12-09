@@ -495,6 +495,66 @@
           </div>
         </section>
 
+        <!-- ==================== INLINE FILE / CODE VIEWER VIEW ==================== -->
+        <section id="view-viewer" class="view hidden" aria-labelledby="viewer-title">
+          <div class="viewer-page-header">
+            <div class="viewer-meta">
+              <div class="viewer-title-row">
+                <button id="viewer-back-btn" class="btn btn-outline btn-sm" type="button">&larr; Back</button>
+                <h1 id="viewer-title" class="viewer-page-title">Title</h1>
+                <span id="viewer-type-badge" class="mono-pill">PDF</span>
+                <span id="viewer-course-badge" class="mono-pill">SWE 213</span>
+                <span id="viewer-exam-badge" class="mono-pill">Midterm</span>
+                <span id="viewer-pinned-badge" class="mono-pill accent hidden">PINNED</span>
+              </div>
+              <p id="viewer-hierarchy" class="viewer-hierarchy"></p>
+            </div>
+            <div class="viewer-header-actions">
+              <button id="viewer-upvote-btn" class="upvote-btn" type="button" aria-label="Upvote">
+                <span>&#9650;</span>
+                <span id="viewer-upvote-count">0</span>
+              </button>
+              <button id="viewer-copy-btn" class="btn btn-primary btn-sm hidden" type="button"><span>Copy</span></button>
+            </div>
+          </div>
+
+          <div class="viewer-body">
+            <div class="viewer-info-bar">
+              <span id="viewer-author-name">Author</span> &middot;
+              <span id="viewer-date">Date</span> &middot;
+              <span id="viewer-size" class="mono-text">0 KB</span>
+            </div>
+
+            <p id="viewer-description" class="viewer-description hidden"></p>
+
+            <div id="viewer-pdf-container" class="pdf-viewer-shell hidden">
+              <div id="viewer-pdf-controls" class="pdf-toolbar">
+                <span id="viewer-pdf-page-count" class="mono-text">Loading...</span>
+                <div class="pdf-zoom-group">
+                  <button id="pdf-zoom-out" class="icon-btn" type="button" aria-label="Zoom out">&minus;</button>
+                  <span id="pdf-zoom-label" class="mono-text">200%</span>
+                  <button id="pdf-zoom-in" class="icon-btn" type="button" aria-label="Zoom in">+</button>
+                </div>
+                <div class="pdf-toolbar-right">
+                  <button id="viewer-expand-btn" class="btn btn-outline btn-sm" type="button" aria-pressed="false">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                    <span>Expand for better view</span>
+                  </button>
+                </div>
+              </div>
+              <div id="viewer-pdf-pages" class="pdf-pages-stage"></div>
+              <iframe id="viewer-pdf-fallback" class="pdf-fallback-frame hidden" title="PDF Viewer" loading="lazy"></iframe>
+            </div>
+
+            <div id="viewer-code-container" class="code-viewer-box hidden">
+              <div class="code-scroll-area">
+                <div id="viewer-line-numbers" class="code-line-numbers" aria-hidden="true"></div>
+                <pre class="code-pre"><code id="viewer-code-block"></code></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
       </main>
     </div>
   </div>
@@ -661,58 +721,6 @@
           <button id="edit-submit-btn" class="btn btn-primary" type="submit">Save</button>
         </div>
       </form>
-    </div>
-  </div>
-
-  <!-- ==================== FILE / CODE VIEWER MODAL ==================== -->
-  <div id="viewer-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
-    <div class="modal-backdrop" data-close-modal="viewer-modal"></div>
-    <div class="modal-dialog modal-xl">
-      <div class="modal-header viewer-header">
-        <div class="viewer-meta">
-          <div class="viewer-title-row">
-            <h2 id="viewer-title">Title</h2>
-            <span id="viewer-type-badge" class="mono-pill">PDF</span>
-            <span id="viewer-course-badge" class="mono-pill">SWE 213</span>
-            <span id="viewer-exam-badge" class="mono-pill">Midterm</span>
-            <span id="viewer-pinned-badge" class="mono-pill accent hidden">PINNED</span>
-          </div>
-          <p id="viewer-hierarchy" class="viewer-hierarchy"></p>
-        </div>
-        <div class="viewer-header-actions">
-          <button id="viewer-upvote-btn" class="upvote-btn" type="button" aria-label="Upvote">
-            <span>&#9650;</span>
-            <span id="viewer-upvote-count">0</span>
-          </button>
-          <a id="viewer-pdf-open-btn" class="btn btn-primary btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer">Download</a>
-          <button id="viewer-copy-btn" class="btn btn-primary btn-sm hidden" type="button"><span>Copy</span></button>
-          <button id="viewer-download-code-btn" class="btn btn-outline btn-sm hidden" type="button">Download</button>
-          <button class="icon-btn" type="button" data-close-modal="viewer-modal" aria-label="Close">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="modal-body viewer-body">
-        <div class="viewer-info-bar">
-          <span id="viewer-author-name">Author</span> &middot;
-          <span id="viewer-date">Date</span> &middot;
-          <span id="viewer-size" class="mono-text">0 KB</span>
-        </div>
-
-        <p id="viewer-description" class="viewer-description hidden"></p>
-
-        <div id="viewer-pdf-container" class="pdf-viewer-frame hidden">
-          <iframe id="viewer-pdf-iframe" title="PDF Preview" loading="lazy"></iframe>
-        </div>
-
-        <div id="viewer-code-container" class="code-viewer-box hidden">
-          <div class="code-scroll-area">
-            <div id="viewer-line-numbers" class="code-line-numbers" aria-hidden="true"></div>
-            <pre class="code-pre"><code id="viewer-code-block"></code></pre>
-          </div>
-        </div>
-      </div>
     </div>
   </div>
 

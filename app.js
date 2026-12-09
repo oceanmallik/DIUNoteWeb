@@ -74,6 +74,7 @@ const state = {
   isLoadingData: true,
 
   currentView: 'dashboard',
+  previousView: 'dashboard',
   dashboardViewMode: 'grid',
   searchQuery: '',
   fileTypeFilter: 'all',
@@ -90,6 +91,10 @@ const state = {
 
   adminTab: 'uploads',
   activeViewerSubmission: null,
+  activePdfDoc: null,
+  pdfZoom: 2.0,
+  pdfRenderToken: 0,
+  viewerExpanded: false,
   confirmAction: null,
   bannerDismissed: false,
 };
@@ -227,10 +232,6 @@ function closeModal(modalId) {
   const modal = $(modalId);
   if (!modal) return;
   modal.classList.add('hidden');
-  if (modalId === 'viewer-modal') {
-    $('viewer-pdf-iframe').src = 'about:blank';
-    state.activeViewerSubmission = null;
-  }
   const anyOpen = document.querySelector('.modal:not(.hidden)');
   if (!anyOpen) {
     document.body.style.overflow = '';
@@ -543,20 +544,26 @@ function switchView(viewName) {
     return;
   }
 
+  if (state.currentView === 'viewer' && viewName !== 'viewer') {
+    cleanupPdfViewer();
+  }
+
   state.currentView = viewName;
+  document.body.classList.toggle('viewer-protected', viewName === 'viewer');
 
   document.querySelectorAll('.view').forEach((el) => {
     el.classList.toggle('hidden', el.id !== `view-${viewName}`);
     el.classList.toggle('active', el.id === `view-${viewName}`);
   });
 
+  const navHighlight = viewName === 'viewer' ? state.previousView : viewName;
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     if (btn.classList.contains('sidebar-link')) {
-      btn.classList.toggle('active', btn.dataset.nav === viewName);
+      btn.classList.toggle('active', btn.dataset.nav === navHighlight);
     }
   });
 
-  if (window.location.hash !== `#${viewName}`) {
+  if (viewName !== 'viewer' && window.location.hash !== `#${viewName}`) {
     history.replaceState(null, '', `#${viewName}`);
   }
 
@@ -1725,26 +1732,122 @@ function updateViewerUpvoteUI(sub) {
   $('viewer-upvote-count').textContent = String(Number(sub.upvotes_count || 0));
 }
 
-// ==================== FILE / CODE VIEWER ====================
-async function trackDownloadCount(sub) {
-  try {
-    const nextCount = Number(sub.downloads_count || 0) + 1;
-    await supabase
-      .from('submissions')
-      .update({ downloads_count: nextCount })
-      .eq('id', sub.id);
-    sub.downloads_count = nextCount;
-  } catch {
-    // Non-fatal if RLS prevents updating others' download counter
+// ==================== FILE / CODE VIEWER (INLINE, NO DOWNLOAD) ====================
+function setViewerExpanded(expanded) {
+  state.viewerExpanded = Boolean(expanded);
+  document.body.classList.toggle('viewer-expanded', state.viewerExpanded);
+  const btn = $('viewer-expand-btn');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(state.viewerExpanded));
+    const label = btn.querySelector('span');
+    if (label) label.textContent = state.viewerExpanded ? 'Collapse' : 'Expand for better view';
   }
 }
 
-function openViewerModal(submissionId) {
+function cleanupPdfViewer() {
+  setViewerExpanded(false);
+  state.pdfRenderToken += 1;
+  if (state.activePdfDoc) {
+    try {
+      state.activePdfDoc.destroy?.();
+    } catch {
+      // Ignore cleanup errors
+    }
+    state.activePdfDoc = null;
+  }
+  const stage = $('viewer-pdf-pages');
+  if (stage) stage.innerHTML = '';
+  const fallback = $('viewer-pdf-fallback');
+  if (fallback) {
+    fallback.src = 'about:blank';
+    fallback.classList.add('hidden');
+  }
+  state.activeViewerSubmission = null;
+}
+
+async function renderPdfPages(pdfDoc, zoom, token) {
+  const stage = $('viewer-pdf-pages');
+  stage.innerHTML = '';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    if (token !== state.pdfRenderToken) return;
+    const page = await pdfDoc.getPage(i);
+    if (token !== state.pdfRenderToken) return;
+
+    const cssViewport = page.getViewport({ scale: zoom });
+    const renderViewport = page.getViewport({ scale: zoom * dpr });
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'pdf-page-canvas';
+    canvas.width = Math.floor(renderViewport.width);
+    canvas.height = Math.floor(renderViewport.height);
+    canvas.style.width = `${Math.floor(cssViewport.width)}px`;
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+    }
+
+    if (token !== state.pdfRenderToken) return;
+    stage.appendChild(canvas);
+    page.cleanup?.();
+  }
+}
+
+async function loadProtectedPdf(pdfUrl) {
+  const token = ++state.pdfRenderToken;
+  const controls = $('viewer-pdf-controls');
+  const stage = $('viewer-pdf-pages');
+  const fallback = $('viewer-pdf-fallback');
+
+  controls.classList.remove('hidden');
+  stage.classList.remove('hidden');
+  fallback.classList.add('hidden');
+  $('viewer-pdf-page-count').textContent = 'Loading...';
+  stage.innerHTML = '';
+
+  try {
+    if (!window.pdfjsLib) {
+      throw new Error('pdf.js unavailable');
+    }
+    const pdfDoc = await window.pdfjsLib.getDocument({ url: pdfUrl }).promise;
+    if (token !== state.pdfRenderToken) {
+      await pdfDoc.destroy?.();
+      return;
+    }
+    state.activePdfDoc = pdfDoc;
+    $('viewer-pdf-page-count').textContent = `${pdfDoc.numPages} ${pdfDoc.numPages === 1 ? 'page' : 'pages'}`;
+    await renderPdfPages(pdfDoc, state.pdfZoom, token);
+  } catch (err) {
+    if (token !== state.pdfRenderToken) return;
+    console.warn('[DIU Notes] Canvas PDF render fallback:', err?.message || err);
+    controls.classList.add('hidden');
+    stage.classList.add('hidden');
+    fallback.classList.remove('hidden');
+    fallback.src = `${pdfUrl}#toolbar=0&navpanes=0&scrollbar=1`;
+  }
+}
+
+function closeViewerView() {
+  switchView(state.previousView || 'dashboard');
+}
+
+function openViewerView(submissionId) {
   const sub = state.submissions.find((s) => s.id === submissionId) ||
               state.pinnedSubmissions.find((s) => s.id === submissionId);
   if (!sub) return;
 
+  if (state.currentView !== 'viewer') {
+    state.previousView = state.currentView || 'dashboard';
+  }
+
+  cleanupPdfViewer();
   state.activeViewerSubmission = sub;
+  state.pdfZoom = 2.0;
+  $('pdf-zoom-label').textContent = '200%';
 
   const typeBadge = $('viewer-type-badge');
   typeBadge.textContent = getFileLabel(sub.file_type);
@@ -1762,7 +1865,7 @@ function openViewerModal(submissionId) {
     sub.subject,
     sub.exam_type,
     sub.topic,
-  ].filter(Boolean).join(' > ');
+  ].filter(Boolean).join(' / ');
 
   $('viewer-author-name').textContent = getAuthorName(sub);
   $('viewer-date').textContent = formatDate(sub.created_at);
@@ -1780,16 +1883,14 @@ function openViewerModal(submissionId) {
 
   const isPdf = sub.file_type === 'pdf';
   $('viewer-pdf-container').classList.toggle('hidden', !isPdf);
-  $('viewer-pdf-open-btn').classList.toggle('hidden', !isPdf);
-
   $('viewer-code-container').classList.toggle('hidden', isPdf);
   $('viewer-copy-btn').classList.toggle('hidden', isPdf);
-  $('viewer-download-code-btn').classList.toggle('hidden', isPdf);
+
+  switchView('viewer');
+  window.scrollTo(0, 0);
 
   if (isPdf) {
-    const pdfUrl = buildR2Url(sub.r2_key);
-    $('viewer-pdf-iframe').src = pdfUrl;
-    $('viewer-pdf-open-btn').href = pdfUrl;
+    loadProtectedPdf(buildR2Url(sub.r2_key));
   } else {
     const codeText = sub.code_content || '';
     const codeEl = $('viewer-code-block');
@@ -1805,11 +1906,8 @@ function openViewerModal(submissionId) {
     const lineNumbers = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n');
     $('viewer-line-numbers').textContent = lineNumbers;
 
-    // Reset copy button label
     $('viewer-copy-btn').querySelector('span').textContent = 'Copy';
   }
-
-  openModal('viewer-modal');
 }
 
 async function copyViewerCode() {
@@ -1839,27 +1937,6 @@ async function copyViewerCode() {
   } catch {
     showToast('Could not copy to clipboard.', 'error');
   }
-}
-
-function downloadViewerCode() {
-  const sub = state.activeViewerSubmission;
-  if (!sub || sub.file_type === 'pdf') return;
-
-  const slug = (sub.title || 'diu-code')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'diu-code';
-
-  const blob = new Blob([sub.code_content || ''], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${slug}.${sub.file_type}`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-  trackDownloadCount(sub);
 }
 
 // ==================== EVENT WIRING ====================
@@ -1923,7 +2000,7 @@ function setupEventListeners() {
     if (actionEl) {
       const action = actionEl.dataset.action;
       const id = actionEl.dataset.id;
-      if (action === 'open') openViewerModal(id);
+      if (action === 'open') openViewerView(id);
       else if (action === 'upvote') toggleUpvote(id);
       else if (action === 'pin') togglePinSubmission(id);
       else if (action === 'delete') requestDeleteSubmission(id);
@@ -1932,8 +2009,15 @@ function setupEventListeners() {
     }
   });
 
-  // Keyboard shortcuts (Ctrl+K / Cmd+K search, Escape modals)
+  // Keyboard shortcuts (Ctrl+K / Cmd+K search, block Ctrl+S/P in viewer, Escape modals/viewer)
   document.addEventListener('keydown', (e) => {
+    if (state.currentView === 'viewer' && (e.ctrlKey || e.metaKey)) {
+      const k = e.key.toLowerCase();
+      if (k === 's' || k === 'p') {
+        e.preventDefault();
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       switchView('dashboard');
@@ -1944,10 +2028,17 @@ function setupEventListeners() {
       const openModals = document.querySelectorAll('.modal:not(.hidden)');
       if (openModals.length) {
         closeModal(openModals[openModals.length - 1].id);
+        return;
+      }
+      if (state.currentView === 'viewer') {
+        if (state.viewerExpanded) {
+          setViewerExpanded(false);
+        } else {
+          closeViewerView();
+        }
       }
       closeMobileDrawer();
       $('user-dropdown').classList.add('hidden');
-      return;
     }
   });
 
@@ -2097,19 +2188,32 @@ function setupEventListeners() {
   $('edit-form').addEventListener('submit', handleEditSubmit);
   $('admin-subject-form').addEventListener('submit', handleAdminSubjectSubmit);
 
-  // Viewer actions
+  // Viewer actions & download protection
+  $('viewer-back-btn').addEventListener('click', closeViewerView);
+  $('viewer-expand-btn').addEventListener('click', () => {
+    setViewerExpanded(!state.viewerExpanded);
+  });
   $('viewer-upvote-btn').addEventListener('click', () => {
     if (state.activeViewerSubmission) {
       toggleUpvote(state.activeViewerSubmission.id);
     }
   });
   $('viewer-copy-btn').addEventListener('click', copyViewerCode);
-  $('viewer-download-code-btn').addEventListener('click', downloadViewerCode);
-  $('viewer-pdf-open-btn').addEventListener('click', () => {
-    if (state.activeViewerSubmission) {
-      trackDownloadCount(state.activeViewerSubmission);
-    }
-  });
+
+  const changePdfZoom = async (delta) => {
+    if (!state.activePdfDoc) return;
+    const nextZoom = Math.min(3.0, Math.max(0.5, Number((state.pdfZoom + delta).toFixed(2))));
+    if (nextZoom === state.pdfZoom) return;
+    state.pdfZoom = nextZoom;
+    $('pdf-zoom-label').textContent = `${Math.round(nextZoom * 100)}%`;
+    const token = ++state.pdfRenderToken;
+    await renderPdfPages(state.activePdfDoc, nextZoom, token);
+  };
+  $('pdf-zoom-in').addEventListener('click', () => changePdfZoom(0.25));
+  $('pdf-zoom-out').addEventListener('click', () => changePdfZoom(-0.25));
+
+  $('viewer-pdf-container').addEventListener('contextmenu', (e) => e.preventDefault());
+  $('viewer-pdf-container').addEventListener('dragstart', (e) => e.preventDefault());
 
   // Confirm modal
   $('confirm-accept-btn').addEventListener('click', async () => {
