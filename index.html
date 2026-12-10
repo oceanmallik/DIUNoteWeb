@@ -198,11 +198,11 @@
 
           <div class="dashboard-split">
             <div class="dashboard-main">
-              <div class="section-block" id="pinned-section">
+              <div class="section-block hidden" id="my-pinned-section">
                 <div class="section-header">
                   <h2 class="section-title">Pinned</h2>
                 </div>
-                <div id="pinned-grid" class="cards-grid"></div>
+                <div id="my-pinned-grid" class="cards-grid"></div>
               </div>
 
               <div class="explore-row">
@@ -228,9 +228,9 @@
                   <span class="overview-label"><span class="status-dot"></span>Total Files</span>
                   <span id="stat-total-files" class="overview-val">0</span>
                 </div>
-                <div class="overview-row">
-                  <span class="overview-label"><span class="status-dot accent"></span>Pinned Guides</span>
-                  <span id="stat-pinned-files" class="overview-val">0</span>
+                <div id="overview-my-pinned-row" class="overview-row hidden">
+                  <span class="overview-label"><span class="status-dot accent"></span>Pinned</span>
+                  <span id="stat-my-pinned-files" class="overview-val">0</span>
                 </div>
                 <div class="overview-row">
                   <span class="overview-label"><span class="status-dot"></span>Contributors</span>
@@ -510,6 +510,10 @@
               <p id="viewer-hierarchy" class="viewer-hierarchy"></p>
             </div>
             <div class="viewer-header-actions">
+              <button id="viewer-pin-btn" class="btn btn-outline btn-sm" type="button" aria-pressed="false">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+                <span>Pin</span>
+              </button>
               <button id="viewer-upvote-btn" class="upvote-btn" type="button" aria-label="Upvote">
                 <span>&#9650;</span>
                 <span id="viewer-upvote-count">0</span>

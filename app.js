@@ -71,6 +71,8 @@ const state = {
   subjects: [],
   userUpvotes: new Set(),
   upvotingIds: new Set(),
+  userPinnedNotes: new Set(),
+  pinningIds: new Set(),
   isLoadingData: true,
 
   currentView: 'dashboard',
@@ -283,6 +285,7 @@ async function signOut() {
   state.user = null;
   state.profile = null;
   state.userUpvotes.clear();
+  state.userPinnedNotes.clear();
   state.bannerDismissed = false;
   updateAuthUI();
   renderAllViews();
@@ -334,6 +337,22 @@ async function fetchUserUpvotes(user) {
     return;
   }
   (data || []).forEach((row) => state.userUpvotes.add(row.submission_id));
+}
+
+async function fetchUserPinnedNotes(user) {
+  state.userPinnedNotes.clear();
+  if (!user) return;
+
+  const { data, error } = await supabase
+    .from('pinned_notes')
+    .select('submission_id')
+    .eq('user_id', user.id);
+
+  if (error) {
+    console.warn('[DIU Notes] Error fetching pinned_notes:', error.message);
+    return;
+  }
+  (data || []).forEach((row) => state.userPinnedNotes.add(row.submission_id));
 }
 
 function updateAuthUI() {
@@ -389,7 +408,6 @@ function updateAuthUI() {
 // ==================== DATA FETCHING ====================
 function renderLoadingSkeletons() {
   const skeletonHtml = Array.from({ length: 3 }, () => '<div class="skeleton-card"></div>').join('');
-  $('pinned-grid').innerHTML = skeletonHtml;
   $('dashboard-feed-grid').innerHTML = skeletonHtml;
 }
 
@@ -577,11 +595,10 @@ function buildSubmissionCardHtml(sub) {
   const fileLabel = getFileLabel(sub.file_type);
   const authorName = getAuthorName(sub);
   const isUpvoted = state.userUpvotes.has(sub.id);
+  const isUserPinned = state.userPinnedNotes.has(sub.id);
   const isOwner = state.user && sub.user_id === state.user.id;
 
-  const pinBtn = isAdmin()
-    ? `<button class="mini-action-btn ${sub.is_pinned ? 'active' : ''}" type="button" data-action="pin" data-id="${escapeHtml(sub.id)}">${sub.is_pinned ? 'Unpin' : 'Pin'}</button>`
-    : '';
+  const userPinBtn = `<button class="mini-action-btn ${isUserPinned ? 'active' : ''}" type="button" data-action="user-pin" data-id="${escapeHtml(sub.id)}" title="${isUserPinned ? 'Unpin note' : 'Pin note'}">${isUserPinned ? 'Unpin' : 'Pin'}</button>`;
   const deleteBtn = (isAdmin() || isOwner)
     ? `<button class="mini-action-btn danger" type="button" data-action="delete" data-id="${escapeHtml(sub.id)}">Delete</button>`
     : '';
@@ -597,7 +614,7 @@ function buildSubmissionCardHtml(sub) {
           ${escapeHtml(sub.title)}
         </button>
         <div class="card-row-actions">
-          ${pinBtn}
+          ${userPinBtn}
           ${deleteBtn}
         </div>
       </div>
@@ -610,7 +627,7 @@ function buildSubmissionCardHtml(sub) {
         <div class="card-pills">
           <span class="mono-pill">${escapeHtml(fileLabel)}</span>
           <span class="mono-pill">${formatBytes(sub.file_size_bytes)}</span>
-          ${sub.is_pinned ? '<span class="mono-pill accent">PINNED</span>' : ''}
+          ${isUserPinned ? '<span class="mono-pill accent">PINNED</span>' : ''}
         </div>
         <div class="card-meta-right">
           <span class="card-author-name" title="${escapeHtml(authorName)}">${escapeHtml(authorName)}</span>
@@ -648,7 +665,6 @@ function matchesFilter(sub, query, fileType) {
 
 function renderDashboard() {
   $('stat-total-files').textContent = String(state.submissions.length);
-  $('stat-pinned-files').textContent = String(state.pinnedSubmissions.length);
   $('stat-contributors').textContent = String(state.leaderboardProfiles.length);
 
   // Overview user quotas
@@ -677,7 +693,7 @@ function renderDashboard() {
 
   // Apply Grid vs List mode
   const isList = state.dashboardViewMode === 'list';
-  $('pinned-grid').classList.toggle('list-mode', isList);
+  $('my-pinned-grid').classList.toggle('list-mode', isList);
   $('dashboard-feed-grid').classList.toggle('list-mode', isList);
   $('view-mode-grid').classList.toggle('active', !isList);
   $('view-mode-list').classList.toggle('active', isList);
@@ -686,16 +702,23 @@ function renderDashboard() {
   const type = state.fileTypeFilter;
   const isFiltering = Boolean(q.trim()) || type !== 'all';
 
-  const filteredPinned = state.pinnedSubmissions.filter((s) => matchesFilter(s, q, type));
-  const showPinnedSection = filteredPinned.length > 0 || isAdmin();
-  $('pinned-section').classList.toggle('hidden', !showPinnedSection);
-
-  if (showPinnedSection) {
-    if (filteredPinned.length === 0) {
-      $('pinned-grid').innerHTML = '<div class="empty-state">No pinned files</div>';
+  // Personal per-user pinned notes (public.pinned_notes)
+  const myPinnedRow = $('overview-my-pinned-row');
+  const myPinnedSection = $('my-pinned-section');
+  if (state.user) {
+    myPinnedRow.classList.remove('hidden');
+    myPinnedSection.classList.remove('hidden');
+    const myPinnedAll = state.submissions.filter((s) => state.userPinnedNotes.has(s.id));
+    $('stat-my-pinned-files').textContent = String(myPinnedAll.length);
+    const filteredMyPinned = myPinnedAll.filter((s) => matchesFilter(s, q, type));
+    if (filteredMyPinned.length === 0) {
+      $('my-pinned-grid').innerHTML = '<div class="empty-state">No pinned notes</div>';
     } else {
-      $('pinned-grid').innerHTML = filteredPinned.map(buildSubmissionCardHtml).join('');
+      $('my-pinned-grid').innerHTML = filteredMyPinned.map(buildSubmissionCardHtml).join('');
     }
+  } else {
+    myPinnedRow.classList.add('hidden');
+    myPinnedSection.classList.add('hidden');
   }
 
   const filteredFeed = state.submissions.filter((s) => matchesFilter(s, q, type));
@@ -1634,6 +1657,7 @@ function requestDeleteSubmission(submissionId) {
           throw new Error(error.message);
         }
 
+        state.userPinnedNotes.delete(sub.id);
         showToast('Submission deleted.', 'success');
         await loadAllData();
       } catch (err) {
@@ -1661,6 +1685,56 @@ async function togglePinSubmission(submissionId) {
 
   showToast(nextPinned ? 'Pinned to Dashboard.' : 'Unpinned from Dashboard.', 'success');
   await loadAllData();
+}
+
+async function toggleUserPin(submissionId) {
+  if (!state.user) {
+    showToast('Sign in to pin notes.', 'info');
+    return;
+  }
+  if (state.pinningIds.has(submissionId)) return;
+  state.pinningIds.add(submissionId);
+
+  const currentlyPinned = state.userPinnedNotes.has(submissionId);
+  try {
+    if (currentlyPinned) {
+      const { error } = await supabase
+        .from('pinned_notes')
+        .delete()
+        .eq('user_id', state.user.id)
+        .eq('submission_id', submissionId);
+      if (error) throw error;
+      state.userPinnedNotes.delete(submissionId);
+      showToast('Unpinned from My Pinned.', 'info');
+    } else {
+      const { error } = await supabase
+        .from('pinned_notes')
+        .insert({ user_id: state.user.id, submission_id: submissionId });
+      if (error) throw error;
+      state.userPinnedNotes.add(submissionId);
+      showToast('Pinned to Dashboard.', 'success');
+    }
+
+    renderAllViews();
+    if (state.activeViewerSubmission?.id === submissionId) {
+      updateViewerPinUI(state.activeViewerSubmission);
+    }
+  } catch (err) {
+    showToast(`Pin failed: ${err.message}`, 'error');
+  } finally {
+    state.pinningIds.delete(submissionId);
+  }
+}
+
+function updateViewerPinUI(sub) {
+  const btn = $('viewer-pin-btn');
+  if (!btn || !sub) return;
+  const isPinned = state.userPinnedNotes.has(sub.id);
+  btn.classList.toggle('active', isPinned);
+  btn.setAttribute('aria-pressed', String(isPinned));
+  const label = btn.querySelector('span');
+  if (label) label.textContent = isPinned ? 'Unpin' : 'Pin';
+  $('viewer-pinned-badge').classList.toggle('hidden', !isPinned);
 }
 
 // ==================== UPVOTES ====================
@@ -1855,7 +1929,7 @@ function openViewerView(submissionId) {
 
   $('viewer-course-badge').textContent = sub.course_code || 'DIU';
   $('viewer-exam-badge').textContent = sub.exam_type || 'Exam';
-  $('viewer-pinned-badge').classList.toggle('hidden', !sub.is_pinned);
+  $('viewer-pinned-badge').classList.toggle('hidden', !state.userPinnedNotes.has(sub.id));
 
   $('viewer-title').textContent = sub.title;
   $('viewer-hierarchy').textContent = [
@@ -1880,6 +1954,7 @@ function openViewerView(submissionId) {
   }
 
   updateViewerUpvoteUI(sub);
+  updateViewerPinUI(sub);
 
   const isPdf = sub.file_type === 'pdf';
   $('viewer-pdf-container').classList.toggle('hidden', !isPdf);
@@ -2002,6 +2077,7 @@ function setupEventListeners() {
       const id = actionEl.dataset.id;
       if (action === 'open') openViewerView(id);
       else if (action === 'upvote') toggleUpvote(id);
+      else if (action === 'user-pin') toggleUserPin(id);
       else if (action === 'pin') togglePinSubmission(id);
       else if (action === 'delete') requestDeleteSubmission(id);
       else if (action === 'edit') openEditModal(id);
@@ -2190,6 +2266,11 @@ function setupEventListeners() {
 
   // Viewer actions & download protection
   $('viewer-back-btn').addEventListener('click', closeViewerView);
+  $('viewer-pin-btn').addEventListener('click', () => {
+    if (state.activeViewerSubmission) {
+      toggleUserPin(state.activeViewerSubmission.id);
+    }
+  });
   $('viewer-expand-btn').addEventListener('click', () => {
     setViewerExpanded(!state.viewerExpanded);
   });
@@ -2246,10 +2327,12 @@ async function initApp() {
       await Promise.all([
         fetchUserProfile(state.user),
         fetchUserUpvotes(state.user),
+        fetchUserPinnedNotes(state.user),
       ]);
     } else {
       state.profile = null;
       state.userUpvotes.clear();
+      state.userPinnedNotes.clear();
     }
 
     updateAuthUI();
@@ -2265,6 +2348,7 @@ async function initApp() {
     await Promise.all([
       fetchUserProfile(state.user),
       fetchUserUpvotes(state.user),
+      fetchUserPinnedNotes(state.user),
     ]);
   }
 

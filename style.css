@@ -152,6 +152,12 @@ code, .mono-text, .mono-pill {
   border-color: var(--border-hover);
 }
 
+.btn-outline.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .btn-ghost {
   background: transparent;
   color: var(--text-secondary);
