@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DIU Notes</title>
+  <title>DIU Notes — SWE &amp; ITM Exclusive Notes</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
 
   <!-- Fonts -->
@@ -37,7 +37,7 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
         </span>
         <span class="brand-title">DIU Notes</span>
-        <span class="brand-badge">DIU</span>
+        <span class="brand-badge">SWE &amp; ITM</span>
       </a>
     </div>
 
@@ -169,7 +169,10 @@
         <!-- ==================== DASHBOARD VIEW ==================== -->
         <section id="view-dashboard" class="view active" aria-labelledby="dashboard-heading">
           <div class="page-header">
-            <h1 id="dashboard-heading" class="page-title">Dashboard</h1>
+            <div>
+              <h1 id="dashboard-heading" class="page-title">Dashboard</h1>
+              <p class="page-tagline">Your place to get SWE and ITM exclusive notes.</p>
+            </div>
           </div>
 
           <div class="toolbar-row">
@@ -206,7 +209,7 @@
 
           <div class="dashboard-split">
             <div class="dashboard-main">
-              <div class="section-block hidden" id="my-pinned-section">
+              <div class="section-block" id="my-pinned-section">
                 <div class="section-header">
                   <h2 class="section-title">Pinned</h2>
                 </div>
@@ -221,9 +224,9 @@
                 </button>
               </div>
 
-              <div class="section-block" id="dashboard-feed-section">
+              <div class="section-block hidden" id="dashboard-feed-section">
                 <div class="section-header">
-                  <h2 id="feed-section-title" class="section-title">Recent</h2>
+                  <h2 id="feed-section-title" class="section-title">Results</h2>
                 </div>
                 <div id="dashboard-feed-grid" class="cards-grid"></div>
               </div>
@@ -589,6 +592,7 @@
             <input id="up-department" name="department" type="text" list="list-departments" placeholder="SWE" required />
             <datalist id="list-departments">
               <option value="SWE"></option>
+              <option value="ITM"></option>
               <option value="CSE"></option>
               <option value="EEE"></option>
               <option value="BBA"></option>

@@ -46,7 +46,7 @@ const MAX_CODE_BYTES = 200 * 1024; // 200 KB
 const DAILY_UPLOAD_LIMIT = 5;
 const TOTAL_UPLOAD_LIMIT = 50;
 
-const DEFAULT_DEPARTMENTS = ['SWE', 'CSE', 'EEE', 'BBA'];
+const DEFAULT_DEPARTMENTS = ['SWE', 'ITM', 'CSE', 'EEE', 'BBA'];
 const YEAR_ORDER = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 const SEMESTER_ORDER = ['1st Semester', '2nd Semester', '3rd Semester'];
 const EXAM_ORDER = ['Midterm', 'Final'];
@@ -408,7 +408,7 @@ function updateAuthUI() {
 // ==================== DATA FETCHING ====================
 function renderLoadingSkeletons() {
   const skeletonHtml = Array.from({ length: 3 }, () => '<div class="skeleton-card"></div>').join('');
-  $('dashboard-feed-grid').innerHTML = skeletonHtml;
+  $('my-pinned-grid').innerHTML = skeletonHtml;
 }
 
 async function loadAllData() {
@@ -705,9 +705,10 @@ function renderDashboard() {
   // Personal per-user pinned notes (public.pinned_notes)
   const myPinnedRow = $('overview-my-pinned-row');
   const myPinnedSection = $('my-pinned-section');
+  myPinnedSection.classList.remove('hidden');
+
   if (state.user) {
     myPinnedRow.classList.remove('hidden');
-    myPinnedSection.classList.remove('hidden');
     const myPinnedAll = state.submissions.filter((s) => state.userPinnedNotes.has(s.id));
     $('stat-my-pinned-files').textContent = String(myPinnedAll.length);
     const filteredMyPinned = myPinnedAll.filter((s) => matchesFilter(s, q, type));
@@ -718,18 +719,23 @@ function renderDashboard() {
     }
   } else {
     myPinnedRow.classList.add('hidden');
-    myPinnedSection.classList.add('hidden');
+    $('my-pinned-grid').innerHTML = '<div class="empty-state">Sign in to pin notes</div>';
   }
 
-  const filteredFeed = state.submissions.filter((s) => matchesFilter(s, q, type));
-  const displayedFeed = isFiltering ? filteredFeed : filteredFeed.slice(0, 12);
-
-  $('feed-section-title').textContent = isFiltering ? 'Results' : 'Recent';
-
-  if (displayedFeed.length === 0) {
-    $('dashboard-feed-grid').innerHTML = '<div class="empty-state">No files found</div>';
+  // Only show search/filter results on Dashboard (no Recent feed)
+  const feedSection = $('dashboard-feed-section');
+  if (isFiltering) {
+    feedSection.classList.remove('hidden');
+    const filteredFeed = state.submissions.filter((s) => matchesFilter(s, q, type));
+    $('feed-section-title').textContent = 'Results';
+    if (filteredFeed.length === 0) {
+      $('dashboard-feed-grid').innerHTML = '<div class="empty-state">No files found</div>';
+    } else {
+      $('dashboard-feed-grid').innerHTML = filteredFeed.map(buildSubmissionCardHtml).join('');
+    }
   } else {
-    $('dashboard-feed-grid').innerHTML = displayedFeed.map(buildSubmissionCardHtml).join('');
+    feedSection.classList.add('hidden');
+    $('dashboard-feed-grid').innerHTML = '';
   }
 }
 

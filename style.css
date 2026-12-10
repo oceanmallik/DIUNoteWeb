@@ -603,6 +603,12 @@ code, .mono-text, .mono-pill {
   color: var(--text-primary);
 }
 
+.page-tagline {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
 .toolbar-row {
   display: flex;
   align-items: center;
