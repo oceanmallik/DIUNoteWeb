@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — DIU Notes</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="./index.html" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+        </span>
+        <span class="brand-title">DIU Notes</span>
+        <span class="brand-badge">DIU</span>
+      </a>
+    </div>
+    <div class="topbar-right">
+      <a href="./account-deletion.html" class="btn btn-outline btn-sm">Account Deletion</a>
+      <a href="./index.html" class="btn btn-primary btn-sm">Back to App</a>
+    </div>
+  </header>
+
+  <main class="legal-page">
+    <article class="legal-card">
+      <div class="legal-header">
+        <h1>Privacy Policy</h1>
+        <p class="legal-meta">DIU Notes &middot; www.diunotesbuddy.live &middot; Effective Date: December 10, 2026</p>
+      </div>
+
+      <section class="legal-section">
+        <h2>1. Overview</h2>
+        <p>
+          This Privacy Policy explains how <strong>DIU Notes</strong> ("the App" and "the Site", hosted at
+          <code>www.diunotesbuddy.live</code>) collects, uses, stores, and protects user information when you browse,
+          sign in, or upload academic notes and code files.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>2. Information We Collect</h2>
+        <ul>
+          <li>
+            <strong>Account &amp; Profile Data (Google OAuth):</strong> When you sign in with Google, we receive your
+            email address, display name (<code>full_name</code>), profile avatar URL (<code>avatar_url</code>), and a
+            unique authentication ID stored in Supabase Auth and <code>public.profiles</code>.
+          </li>
+          <li>
+            <strong>Uploaded Academic Content:</strong> Users with a verified <code>@diu.edu.bd</code> email address (or
+            admins) may upload PDF notes and source code files (<code>.c</code>, <code>.cpp</code>, <code>.py</code>,
+            <code>.sql</code>) along with academic metadata (title, course code, description, department, year, semester,
+            subject, exam type, topic, and file size).
+          </li>
+          <li>
+            <strong>Activity &amp; Preferences:</strong> We store your submission upvotes (<code>public.upvotes</code>),
+            personal pinned notes (<code>public.pinned_notes</code>), contributor points, and upload quota timestamps
+            (24-hour and lifetime upload counts).
+          </li>
+          <li>
+            <strong>Local Browser Preferences:</strong> Theme selection (dark/light) is stored locally on your device via
+            <code>localStorage</code>.
+          </li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>3. How We Use Your Information</h2>
+        <ul>
+          <li>Authenticate your session via Google OAuth and display your contributor name and avatar on uploads and the Leaderboard.</li>
+          <li>Enforce <code>@diu.edu.bd</code> domain verification and upload rate limits (5 uploads per 24 hours; 50 total uploads for standard users).</li>
+          <li>Organize and display shared study notes, code snippets, personal pinned notes, and upvote counts.</li>
+          <li>Maintain platform integrity and prevent spam or abuse.</li>
+        </ul>
+        <p>We do not sell, rent, or trade your personal data to third parties, and we do not display third-party advertising.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>4. Infrastructure &amp; Third-Party Services</h2>
+        <ul>
+          <li><strong>Google OAuth:</strong> Used solely for account authentication.</li>
+          <li><strong>Supabase:</strong> Stores user profiles, authentication records, submissions metadata, code snippets, upvotes, and pinned notes.</li>
+          <li><strong>Cloudflare Workers &amp; Cloudflare R2:</strong> Used to authorize PDF uploads/deletions and store uploaded PDF files on <code>cdn.diunotesbuddy.live</code>.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>5. Data Retention &amp; Your Controls</h2>
+        <ul>
+          <li>You can edit metadata or delete any of your own uploaded submissions at any time from the <strong>Profile</strong> tab. Deleting a PDF removes both the database record and the file in Cloudflare R2.</li>
+          <li>You can unpin notes or remove upvotes at any time directly in the app or site.</li>
+          <li>To permanently delete your account and all associated personal data, follow the instructions on our <a class="legal-link" href="./account-deletion.html">Account Deletion page</a>.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>6. Children's Privacy</h2>
+        <p>
+          DIU Notes is intended for university students and educators. We do not knowingly collect personal information
+          from children under 13 years of age.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>7. Contact</h2>
+        <p>
+          For privacy questions or data requests, contact:
+          <a class="legal-link" href="mailto:oceanmallik@oceanmallik.com">oceanmallik@oceanmallik.com</a>.
+        </p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

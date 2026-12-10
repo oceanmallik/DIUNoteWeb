@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Account Deletion — DIU Notes</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="./index.html" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+        </span>
+        <span class="brand-title">DIU Notes</span>
+        <span class="brand-badge">DIU</span>
+      </a>
+    </div>
+    <div class="topbar-right">
+      <a href="./privacy-policy.html" class="btn btn-outline btn-sm">Privacy Policy</a>
+      <a href="./index.html" class="btn btn-primary btn-sm">Back to App</a>
+    </div>
+  </header>
+
+  <main class="legal-page">
+    <article class="legal-card">
+      <div class="legal-header">
+        <h1>Account &amp; Data Deletion</h1>
+        <p class="legal-meta">DIU Notes &middot; www.diunotesbuddy.live</p>
+      </div>
+
+      <section class="legal-section">
+        <h2>1. Delete Uploaded Notes or Activity Immediately (Self-Service)</h2>
+        <p>You can remove your uploaded files, pins, and upvotes directly inside the DIU Notes app or website:</p>
+        <ol>
+          <li>Sign in to DIU Notes with your Google account.</li>
+          <li>Open the <strong>Profile</strong> tab from the left sidebar (or mobile menu).</li>
+          <li>Click <strong>Delete</strong> next to any submission to permanently remove its database record and its PDF file from Cloudflare R2 storage.</li>
+          <li>Click <strong>Unpin</strong> on pinned notes or toggle upvotes off to clear those records immediately.</li>
+        </ol>
+      </section>
+
+      <section class="legal-section">
+        <h2>2. Request Full Account Deletion</h2>
+        <p>To permanently delete your entire DIU Notes account and associated profile record:</p>
+        <ol>
+          <li>
+            Send an email from the Google / <code>@diu.edu.bd</code> address associated with your account to
+            <a class="legal-link" href="mailto:oceanmallik@oceanmallik.com?subject=DIU%20Notes%20Account%20Deletion%20Request">oceanmallik@oceanmallik.com</a>
+            with the subject line <code>DIU Notes Account Deletion Request</code>.
+          </li>
+          <li>Include your account email address and specify whether you also want all previously uploaded public study notes removed.</li>
+          <li>Requests are verified and processed within <strong>7 days</strong>, with confirmation sent once deletion is complete.</li>
+        </ol>
+      </section>
+
+      <section class="legal-section">
+        <h2>3. Data Deleted Upon Account Deletion</h2>
+        <ul>
+          <li><strong>Authentication Record:</strong> Your Supabase Auth user entry and Google OAuth linkage.</li>
+          <li><strong>Profile Data:</strong> Your row in <code>public.profiles</code> (name, email, avatar URL, role, and points).</li>
+          <li><strong>User Activity:</strong> All rows linked to your account in <code>public.upvotes</code> and <code>public.pinned_notes</code>.</li>
+          <li><strong>Uploaded Files:</strong> All your submissions in <code>public.submissions</code> and their corresponding PDF objects in Cloudflare R2 (<code>cdn.diunotesbuddy.live</code>).</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>4. Related Links</h2>
+        <p>
+          Review our <a class="legal-link" href="./privacy-policy.html">Privacy Policy</a> or return to
+          <a class="legal-link" href="./index.html">DIU Notes</a>.
+        </p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>
