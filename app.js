@@ -45,6 +45,7 @@ const CODE_EXTENSIONS = ['c', 'cpp', 'py', 'sql'];
 const MAX_CODE_BYTES = 200 * 1024; // 200 KB
 const DAILY_UPLOAD_LIMIT = 5;
 const TOTAL_UPLOAD_LIMIT = 50;
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.oceanmallik.diunote';
 
 const DEFAULT_DEPARTMENTS = ['SWE', 'ITM', 'CSE', 'EEE', 'BBA'];
 const YEAR_ORDER = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
@@ -68,6 +69,11 @@ const state = {
   submissions: [],
   pinnedSubmissions: [],
   leaderboardProfiles: [],
+  leaderboardMonthly: [],
+  leaderboardAllTime: [],
+  leaderboardScope: 'monthly',
+  leaderboardLoading: false,
+  leaderboardLoaded: false,
   subjects: [],
   userUpvotes: new Set(),
   upvotingIds: new Set(),
@@ -504,6 +510,7 @@ async function loadAllData() {
 
   populateUploadDatalists();
   renderAllViews();
+  fetchLeaderboardData();
 }
 
 function getMatchingFixedSubjects(department, year, semester) {
@@ -566,6 +573,10 @@ function switchView(viewName) {
     cleanupPdfViewer();
   }
 
+  if (viewName === 'leaderboard' && state.currentView !== 'leaderboard' && state.currentView !== 'viewer') {
+    state.previousView = state.currentView || 'dashboard';
+  }
+
   state.currentView = viewName;
   document.body.classList.toggle('viewer-protected', viewName === 'viewer');
 
@@ -580,6 +591,7 @@ function switchView(viewName) {
       btn.classList.toggle('active', btn.dataset.nav === navHighlight);
     }
   });
+  $('topbar-leaderboard-btn')?.classList.toggle('active', viewName === 'leaderboard');
 
   if (viewName !== 'viewer' && window.location.hash !== `#${viewName}`) {
     history.replaceState(null, '', `#${viewName}`);
@@ -587,6 +599,9 @@ function switchView(viewName) {
 
   $('user-dropdown').classList.add('hidden');
   closeMobileDrawer();
+  if (viewName === 'leaderboard' && !state.leaderboardLoaded && !state.leaderboardLoading) {
+    fetchLeaderboardData();
+  }
   renderAllViews();
 }
 
@@ -941,37 +956,156 @@ function getUploadCountsByUser() {
   return counts;
 }
 
-function renderLeaderboard() {
-  const uploadCounts = getUploadCountsByUser();
-  const sorted = [...state.leaderboardProfiles].sort((a, b) => Number(b.points || 0) - Number(a.points || 0));
+async function fetchLeaderboardData(forceRefresh = false) {
+  if (state.leaderboardLoading && !forceRefresh) return;
+  state.leaderboardLoading = true;
+  $('leaderboard-refresh-btn')?.classList.add('spinning');
+  if (state.currentView === 'leaderboard') {
+    renderLeaderboard();
+  }
 
-  if (sorted.length === 0) {
-    $('leaderboard-tbody').innerHTML = `
-      <tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-secondary);">No contributors</td></tr>
-    `;
+  try {
+    const [monthlyRes, allTimeRes] = await Promise.all([
+      supabase.rpc('get_monthly_leaderboard', { limit_count: 25 }),
+      supabase.rpc('get_all_time_leaderboard', { limit_count: 25 }),
+    ]);
+
+    if (monthlyRes.error) {
+      console.warn('[DIU Notes] get_monthly_leaderboard RPC failed:', monthlyRes.error.message);
+      if (state.currentView === 'leaderboard') {
+        showToast(`Monthly leaderboard error: ${monthlyRes.error.message}`, 'error');
+      }
+    } else {
+      state.leaderboardMonthly = monthlyRes.data || [];
+    }
+
+    if (allTimeRes.error) {
+      console.warn('[DIU Notes] get_all_time_leaderboard RPC failed:', allTimeRes.error.message);
+      if (state.currentView === 'leaderboard') {
+        showToast(`All-time leaderboard error: ${allTimeRes.error.message}`, 'error');
+      }
+    } else {
+      state.leaderboardAllTime = allTimeRes.data || [];
+    }
+
+    state.leaderboardLoaded = true;
+  } finally {
+    state.leaderboardLoading = false;
+    $('leaderboard-refresh-btn')?.classList.remove('spinning');
+    if (state.currentView === 'leaderboard') {
+      renderLeaderboard();
+    }
+  }
+}
+
+function renderLeaderboard() {
+  const isMonthly = state.leaderboardScope === 'monthly';
+
+  // Update segmented toggle buttons
+  $('lb-tab-monthly')?.classList.toggle('active', isMonthly);
+  $('lb-tab-monthly')?.setAttribute('aria-selected', String(isMonthly));
+  $('lb-tab-all-time')?.classList.toggle('active', !isMonthly);
+  $('lb-tab-all-time')?.setAttribute('aria-selected', String(!isMonthly));
+
+  // Update active scope subtitle
+  const subtitleEl = $('leaderboard-scope-subtitle');
+  if (subtitleEl) {
+    subtitleEl.textContent = isMonthly
+      ? new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+      : 'Cumulative contributor rankings';
+  }
+
+  const podiumEl = $('leaderboard-podium');
+  const rowsEl = $('leaderboard-rows');
+  const emptyEl = $('leaderboard-empty');
+
+  if (state.leaderboardLoading) {
+    emptyEl.classList.add('hidden');
+    podiumEl.innerHTML = Array.from({ length: 3 }, () => '<div class="lb-skeleton-card"></div>').join('');
+    rowsEl.innerHTML = Array.from({ length: 4 }, () => '<div class="lb-skeleton-row"></div>').join('');
     return;
   }
 
-  $('leaderboard-tbody').innerHTML = sorted
-    .map((p, idx) => {
+  const entries = isMonthly ? state.leaderboardMonthly : state.leaderboardAllTime;
+  if (!entries || entries.length === 0) {
+    podiumEl.innerHTML = '';
+    rowsEl.innerHTML = '';
+    emptyEl.classList.remove('hidden');
+    return;
+  }
+
+  emptyEl.classList.add('hidden');
+
+  const formatEntryMeta = (entry) => {
+    const uploads = Number(entry.uploads_count || 0);
+    const upvotes = Number(entry.upvotes_count || 0);
+    const uploadsLabel = `${uploads} ${uploads === 1 ? 'upload' : 'uploads'}`;
+    if (!isMonthly) return uploadsLabel;
+    const upvotesLabel = `${upvotes} ${upvotes === 1 ? 'upvote' : 'upvotes'}`;
+    return `${uploadsLabel} · ${upvotesLabel}`;
+  };
+
+  const getEntryPoints = (entry) =>
+    isMonthly ? Number(entry.monthly_points || 0) : Number(entry.all_time_points || 0);
+
+  const topThree = entries.slice(0, 3);
+  podiumEl.innerHTML = topThree
+    .map((entry, idx) => {
       const rank = idx + 1;
-      const name = p.full_name || 'DIU Contributor';
-      const avatar = getSafeAvatar(p.avatar_url, name);
-      const uploads = uploadCounts.get(p.id) || 0;
+      const name = entry.full_name || 'DIU Contributor';
+      const avatar = getSafeAvatar(entry.avatar_url, name);
+      const isSelf = Boolean(state.user && entry.id === state.user.id);
+      const isAdminRole = entry.role === 'admin';
+      const points = getEntryPoints(entry);
 
       return `
-        <tr>
-          <td class="mono-text">#${rank}</td>
-          <td>
-            <div class="table-user">
-              <img class="avatar-sm" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
-              <span>${escapeHtml(name)}</span>
+        <article class="lb-podium-card rank-${rank} ${isSelf ? 'is-self' : ''}">
+          <div class="lb-podium-top">
+            <span class="lb-rank-pill ${rank === 1 ? 'rank-1' : ''}">#${rank}</span>
+            <span class="lb-points-pill">${points} pts</span>
+          </div>
+          <div class="lb-user-block">
+            <img class="lb-avatar" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
+            <div class="lb-user-meta">
+              <div class="lb-name-line">
+                <span class="lb-user-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+                ${isSelf ? '<span class="lb-you-pill">You</span>' : ''}
+                ${isAdminRole ? '<span class="mono-pill accent">Admin</span>' : ''}
+              </div>
+              <div class="lb-stats-line">${escapeHtml(formatEntryMeta(entry))}</div>
             </div>
-          </td>
-          <td><span class="mono-pill ${p.role === 'admin' ? 'accent' : ''}">${escapeHtml(p.role || 'user')}</span></td>
-          <td class="num-col">${uploads}</td>
-          <td class="num-col">${Number(p.points || 0)}</td>
-        </tr>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  const rest = entries.slice(3);
+  rowsEl.innerHTML = rest
+    .map((entry, idx) => {
+      const rank = idx + 4;
+      const name = entry.full_name || 'DIU Contributor';
+      const avatar = getSafeAvatar(entry.avatar_url, name);
+      const isSelf = Boolean(state.user && entry.id === state.user.id);
+      const isAdminRole = entry.role === 'admin';
+      const points = getEntryPoints(entry);
+
+      return `
+        <div class="lb-row ${isSelf ? 'is-self' : ''}">
+          <div class="lb-row-left">
+            <span class="lb-row-rank">#${rank}</span>
+            <img class="avatar-sm" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" data-avatar-name="${escapeHtml(name)}" />
+            <div class="lb-name-line">
+              <span class="lb-user-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+              ${isSelf ? '<span class="lb-you-pill">You</span>' : ''}
+              ${isAdminRole ? '<span class="mono-pill accent">Admin</span>' : ''}
+            </div>
+          </div>
+          <div class="lb-row-right">
+            <span class="lb-row-stats">${escapeHtml(formatEntryMeta(entry))}</span>
+            <span class="lb-points-pill">${points} pts</span>
+          </div>
+        </div>
       `;
     })
     .join('');
@@ -2223,6 +2357,26 @@ function setupEventListeners() {
     renderExplorer();
   });
 
+  // Leaderboard controls (Monthly / All Time toggle, Refresh, Back to Notes)
+  $('leaderboard-scope-toggle').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-lb-scope]');
+    if (!btn) return;
+    const scope = btn.dataset.lbScope;
+    if (scope !== state.leaderboardScope) {
+      state.leaderboardScope = scope;
+      renderLeaderboard();
+    }
+  });
+
+  $('leaderboard-refresh-btn').addEventListener('click', () => {
+    fetchLeaderboardData(true);
+  });
+
+  $('leaderboard-back-btn').addEventListener('click', () => {
+    const target = state.previousView && state.previousView !== 'leaderboard' ? state.previousView : 'dashboard';
+    switchView(target);
+  });
+
   // Admin sub-tabs
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2314,8 +2468,25 @@ function setupEventListeners() {
 }
 
 // ==================== INITIALIZATION ====================
+function renderAppQr() {
+  const container = $('app-qr-code');
+  if (!container || typeof window.qrcode !== 'function') return;
+
+  const qr = window.qrcode(0, 'M');
+  qr.addData(PLAY_STORE_URL);
+  qr.make();
+  container.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
+  const svg = container.querySelector('svg');
+  if (svg) {
+    svg.setAttribute('aria-label', 'QR code for DIU Notes Android app');
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+  }
+}
+
 async function initApp() {
   initTheme();
+  renderAppQr();
   setupEventListeners();
 
   // Handle initial hash route

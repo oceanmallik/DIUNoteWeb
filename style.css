@@ -40,8 +40,8 @@
   --bg-surface-hover: #f3f4f6;
   --bg-active-nav: #eceef0;
 
-  --border: #e2e4e8;
-  --border-hover: #c9cdd4;
+  --border: #e5e7eb;
+  --border-hover: #d1d5db;
   --border-pill: #d4d8de;
 
   --accent: #3ecf8e;
@@ -50,7 +50,7 @@
   --accent-soft: rgba(62, 207, 142, 0.16);
 
   --text-primary: #171717;
-  --text-secondary: #52525b;
+  --text-secondary: #6b7280;
   --text-muted: #8a8f98;
 
   --danger: #dc2626;
@@ -835,6 +835,43 @@ code, .mono-text, .mono-pill {
   transition: width 0.25s ease;
 }
 
+.app-qr-card {
+  margin-top: 20px;
+  padding: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.app-qr-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-qr-frame {
+  display: block;
+  width: 148px;
+  height: 148px;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.app-qr-svg,
+.app-qr-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* ==================== CARDS GRID & LIST MODE ==================== */
 .cards-grid {
   display: grid;
@@ -1151,6 +1188,288 @@ code, .mono-text, .mono-pill {
 
 .folder-arrow {
   color: var(--text-muted);
+}
+
+/* ==================== LEADERBOARD ==================== */
+.topbar-lb-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lb-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.lb-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lb-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.segmented-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-btn {
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.seg-btn.active {
+  background: var(--accent);
+  color: var(--accent-text-on);
+  font-weight: 600;
+}
+
+#leaderboard-refresh-btn.spinning svg {
+  animation: lbSpin 0.8s linear infinite;
+}
+
+@keyframes lbSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.lb-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lb-podium-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lb-podium-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.lb-podium-card:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-hover);
+}
+
+.lb-podium-card.rank-1,
+.lb-podium-card.is-self {
+  border-color: var(--accent);
+}
+
+.lb-podium-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lb-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lb-rank-pill.rank-1 {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text-on);
+  font-weight: 700;
+}
+
+.lb-user-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lb-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.lb-user-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.lb-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lb-user-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lb-stats-line {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.lb-points-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-pill);
+  background: var(--bg-chrome);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lb-podium-card.rank-1 .lb-points-pill {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lb-rows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lb-row {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.lb-row:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-hover);
+}
+
+.lb-row.is-self {
+  border-color: var(--accent);
+}
+
+.lb-row-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lb-row-rank {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 28px;
+}
+
+.lb-row-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.lb-row-stats {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.lb-you-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.lb-skeleton-card {
+  height: 104px;
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  opacity: 0.6;
+}
+
+.lb-skeleton-row {
+  height: 52px;
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  opacity: 0.6;
 }
 
 /* ==================== TABLES & PROFILE & ADMIN ==================== */
@@ -1844,8 +2163,23 @@ body.viewer-expanded .pdf-fallback-frame {
   }
 
   .search-trigger span,
-  .search-trigger kbd {
+  .search-trigger kbd,
+  .topbar-lb-btn span {
     display: none;
+  }
+
+  .lb-podium-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lb-row {
+    flex-wrap: wrap;
+  }
+
+  .lb-row-right {
+    width: 100%;
+    justify-content: space-between;
+    padding-left: 40px;
   }
 
   .form-row-2,
