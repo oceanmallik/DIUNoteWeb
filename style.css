@@ -1762,6 +1762,102 @@ code, .mono-text, .mono-pill {
   pointer-events: none;
 }
 
+#single-upload-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Admin Batch Upload */
+.batch-upload-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.batch-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.batch-item-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.14s ease;
+}
+
+.batch-item-card.is-uploading {
+  border-color: var(--accent);
+}
+
+.batch-item-card.has-error {
+  border-color: var(--danger);
+}
+
+.batch-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.batch-card-title {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.batch-card-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.batch-card-error {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--danger);
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+}
+
+.file-dropzone.compact {
+  padding: 10px 12px;
+}
+
+.btn-add-more {
+  width: 100%;
+  height: 34px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.btn-add-more:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
+}
+
+.btn-add-more:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .status-box {
   padding: 8px 12px;
   border-radius: var(--radius);

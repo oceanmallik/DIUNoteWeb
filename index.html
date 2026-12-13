@@ -662,24 +662,31 @@
           </div>
         </div>
 
-        <div class="form-group">
-          <label for="up-title">Title</label>
-          <input id="up-title" name="title" type="text" placeholder="File title" required />
-        </div>
+        <div id="single-upload-fields">
+          <div class="form-group">
+            <label for="up-title">Title</label>
+            <input id="up-title" name="title" type="text" placeholder="File title" required />
+          </div>
 
-        <div class="form-group">
-          <label for="up-description">Description</label>
-          <textarea id="up-description" name="description" rows="2" placeholder="Optional"></textarea>
-        </div>
+          <div class="form-group">
+            <label for="up-description">Description</label>
+            <textarea id="up-description" name="description" rows="2" placeholder="Optional"></textarea>
+          </div>
 
-        <div class="form-group">
-          <label for="up-file">File (.pdf, .c, .cpp, .py, .sql)</label>
-          <div id="file-dropzone" class="file-dropzone">
-            <input id="up-file" name="file" type="file" accept=".pdf,.c,.cpp,.py,.sql" required />
-            <div class="dropzone-content">
-              <span id="selected-file-label">Choose file or drag and drop</span>
+          <div class="form-group">
+            <label for="up-file">File (.pdf, .c, .cpp, .py, .sql)</label>
+            <div id="file-dropzone" class="file-dropzone">
+              <input id="up-file" name="file" type="file" accept=".pdf,.c,.cpp,.py,.sql" required />
+              <div class="dropzone-content">
+                <span id="selected-file-label">Choose file or drag and drop</span>
+              </div>
             </div>
           </div>
+        </div>
+
+        <div id="admin-batch-fields" class="batch-upload-section hidden">
+          <div id="batch-items-list" class="batch-items-list"></div>
+          <button id="batch-add-more-btn" class="btn-add-more" type="button">+ Add More</button>
         </div>
 
         <div id="upload-status-box" class="status-box hidden" role="alert"></div>

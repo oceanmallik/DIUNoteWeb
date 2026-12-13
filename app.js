@@ -43,6 +43,7 @@ if (window.pdfjsLib) {
 const ALLOWED_EXTENSIONS = ['pdf', 'c', 'cpp', 'py', 'sql'];
 const CODE_EXTENSIONS = ['c', 'cpp', 'py', 'sql'];
 const MAX_CODE_BYTES = 200 * 1024; // 200 KB
+const MAX_PDF_BYTES = 15 * 1024 * 1024; // 15 MB
 const DAILY_UPLOAD_LIMIT = 5;
 const TOTAL_UPLOAD_LIMIT = 50;
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.oceanmallik.diunote';
@@ -98,6 +99,9 @@ const state = {
   explorerTypeFilter: 'all',
 
   adminTab: 'uploads',
+  batchItems: [],
+  batchCounter: 0,
+  isBatchUploading: false,
   activeViewerSubmission: null,
   activePdfDoc: null,
   pdfZoom: 2.0,
@@ -237,6 +241,7 @@ function openModal(modalId) {
 }
 
 function closeModal(modalId) {
+  if (modalId === 'upload-modal' && state.isBatchUploading) return;
   const modal = $(modalId);
   if (!modal) return;
   modal.classList.add('hidden');
@@ -1401,13 +1406,195 @@ function updateUploadSubjectDropdown(preselectSubjectName = null) {
   }
 }
 
+function cleanPdfTitleFromFilename(fileName) {
+  return String(fileName || '')
+    .replace(/\.pdf$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isPdfFile(file) {
+  if (!file) return false;
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
+
+function getBatchCardEl(uid) {
+  return $('batch-items-list')?.querySelector(`.batch-item-card[data-batch-uid="${uid}"]`) || null;
+}
+
+function renumberBatchCards() {
+  const listEl = $('batch-items-list');
+  if (!listEl) return;
+  const cards = [...listEl.querySelectorAll('.batch-item-card')];
+  const allowRemove = cards.length >= 2;
+
+  cards.forEach((card, idx) => {
+    const titleEl = card.querySelector('.batch-card-title');
+    if (titleEl) titleEl.textContent = `File #${idx + 1}`;
+    const removeBtn = card.querySelector('.batch-remove-btn');
+    if (removeBtn) removeBtn.classList.toggle('hidden', !allowRemove);
+  });
+}
+
+function setBatchCardError(uid, message) {
+  const card = getBatchCardEl(uid);
+  if (!card) return;
+  const errEl = card.querySelector('.batch-card-error');
+  if (message) {
+    card.classList.add('has-error');
+    if (errEl) {
+      errEl.textContent = message;
+      errEl.classList.remove('hidden');
+    }
+  } else {
+    card.classList.remove('has-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+  }
+}
+
+function createBatchItem() {
+  const uid = `batch-${++state.batchCounter}`;
+  const item = { uid, title: '', description: '', file: null };
+  state.batchItems.push(item);
+
+  const card = document.createElement('div');
+  card.className = 'batch-item-card';
+  card.dataset.batchUid = uid;
+  card.innerHTML = `
+    <div class="batch-card-header">
+      <span class="batch-card-title">File #${state.batchItems.length}</span>
+      <button class="mini-action-btn danger batch-remove-btn hidden" type="button">Remove</button>
+    </div>
+    <div class="form-group">
+      <label>Title</label>
+      <input class="batch-title-input" type="text" placeholder="File title" />
+    </div>
+    <div class="form-group">
+      <label>Description</label>
+      <textarea class="batch-desc-input" rows="2" placeholder="Optional"></textarea>
+    </div>
+    <div class="form-group">
+      <label>PDF File (max 15 MB)</label>
+      <div class="file-dropzone compact">
+        <input class="batch-file-input" type="file" accept=".pdf,application/pdf" />
+        <div class="dropzone-content">
+          <span class="batch-file-label">Choose PDF or drag and drop</span>
+        </div>
+      </div>
+    </div>
+    <div class="batch-card-error hidden" role="alert"></div>
+  `;
+
+  const titleInput = card.querySelector('.batch-title-input');
+  const descInput = card.querySelector('.batch-desc-input');
+  const fileInput = card.querySelector('.batch-file-input');
+  const fileLabel = card.querySelector('.batch-file-label');
+  const dropzone = card.querySelector('.file-dropzone');
+  const removeBtn = card.querySelector('.batch-remove-btn');
+
+  titleInput.addEventListener('input', () => {
+    item.title = titleInput.value;
+    if (item.title.trim()) setBatchCardError(uid, '');
+  });
+
+  descInput.addEventListener('input', () => {
+    item.description = descInput.value;
+  });
+
+  const handleFilePicked = (file) => {
+    item.file = file || null;
+    if (!file) {
+      fileLabel.textContent = 'Choose PDF or drag and drop';
+      return;
+    }
+    fileLabel.textContent = `${file.name} (${formatBytes(file.size)})`;
+
+    if (!isPdfFile(file)) {
+      setBatchCardError(uid, 'Only PDF files (.pdf) are allowed.');
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      setBatchCardError(uid, `PDF exceeds 15 MB limit (${formatBytes(file.size)}).`);
+      return;
+    }
+
+    setBatchCardError(uid, '');
+    if (!titleInput.value.trim()) {
+      const cleaned = cleanPdfTitleFromFilename(file.name);
+      titleInput.value = cleaned;
+      item.title = cleaned;
+    }
+  };
+
+  fileInput.addEventListener('change', () => handleFilePicked(fileInput.files?.[0] || null));
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer?.files?.length) {
+      fileInput.files = e.dataTransfer.files;
+      handleFilePicked(fileInput.files[0]);
+    }
+  });
+
+  removeBtn.addEventListener('click', () => {
+    if (state.isBatchUploading || state.batchItems.length <= 1) return;
+    state.batchItems = state.batchItems.filter((x) => x.uid !== uid);
+    card.remove();
+    renumberBatchCards();
+  });
+
+  $('batch-items-list').appendChild(card);
+  renumberBatchCards();
+  return { item, cardEl: card };
+}
+
+function resetBatchUploadUI() {
+  state.batchItems = [];
+  const listEl = $('batch-items-list');
+  if (listEl) listEl.innerHTML = '';
+  createBatchItem();
+  $('upload-submit-btn').textContent = 'Upload';
+}
+
+function setUploadFormLocked(locked) {
+  const form = $('upload-form');
+  if (!form) return;
+  form.querySelectorAll('input, select, textarea, button').forEach((el) => {
+    if (el.id === 'up-subject' && !locked) {
+      // Keep subject select disabled if there are no fixed subjects for the chosen semester
+      const hasOptions = el.options.length > 1;
+      el.disabled = !hasOptions;
+    } else {
+      el.disabled = locked;
+    }
+  });
+}
+
 function openUploadModal() {
   if (!canUpload()) {
     showToast('Uploading requires signing in with a @diu.edu.bd email address.', 'error');
     return;
   }
+  const adminMode = isAdmin();
   $('upload-form').reset();
   $('selected-file-label').textContent = 'Choose file or drag and drop';
+  $('upload-submit-btn').textContent = 'Upload';
+  $('upload-modal-title').textContent = adminMode ? 'Batch Upload' : 'Upload';
+
+  $('single-upload-fields').classList.toggle('hidden', adminMode);
+  $('admin-batch-fields').classList.toggle('hidden', !adminMode);
+  $('up-title').required = !adminMode;
+  $('up-file').required = !adminMode;
+
   const statusBox = $('upload-status-box');
   statusBox.className = 'status-box hidden';
   statusBox.textContent = '';
@@ -1425,6 +1612,10 @@ function openUploadModal() {
   }
 
   updateUploadSubjectDropdown(preselectSubject);
+  if (adminMode) {
+    resetBatchUploadUI();
+  }
+  setUploadFormLocked(false);
   openModal('upload-modal');
 }
 
@@ -1518,6 +1709,216 @@ async function compressPdfFile(file, onStatus) {
   }
 }
 
+async function uploadSinglePdfSubmission({
+  file,
+  title,
+  description,
+  department,
+  year,
+  semester,
+  subject,
+  examType,
+  topic,
+  courseCode,
+  accessToken,
+  userId,
+  onStatus,
+}) {
+  const readyFile = await compressPdfFile(file, onStatus);
+  if (readyFile.size > MAX_PDF_BYTES) {
+    throw new Error(`PDF exceeds 15 MB limit (${formatBytes(readyFile.size)}).`);
+  }
+
+  if (readyFile.size < file.size) {
+    await new Promise((r) => setTimeout(r, 450));
+  }
+
+  onStatus?.('Uploading...');
+  const workerRes = await fetch(WORKER_URL, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fileName: readyFile.name,
+      fileSize: readyFile.size,
+      department,
+      year,
+      semester,
+      subject,
+      examType,
+      topic,
+    }),
+  });
+
+  if (!workerRes.ok) {
+    let exactError = `Upload rejected (${workerRes.status})`;
+    const rawText = await workerRes.text();
+    try {
+      const parsed = JSON.parse(rawText);
+      exactError = parsed.error || parsed.message || rawText || exactError;
+    } catch {
+      if (rawText) exactError = rawText;
+    }
+    throw new Error(exactError);
+  }
+
+  const { uploadUrl, r2Key } = await workerRes.json();
+  if (!uploadUrl || !r2Key) {
+    throw new Error('Invalid response from upload gatekeeper.');
+  }
+
+  onStatus?.('Uploading...');
+  const putRes = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/pdf',
+    },
+    body: readyFile,
+  });
+
+  if (!putRes.ok) {
+    throw new Error(`Storage upload failed (${putRes.status} ${putRes.statusText}).`);
+  }
+
+  onStatus?.('Saving...');
+  const { error: insertError } = await supabase.from('submissions').insert({
+    user_id: userId,
+    title,
+    course_code: courseCode,
+    description: description || null,
+    file_type: 'pdf',
+    r2_key: r2Key,
+    file_size_bytes: readyFile.size,
+    department,
+    year,
+    semester,
+    subject,
+    exam_type: examType,
+    topic,
+  });
+
+  if (insertError) {
+    throw new Error(insertError.message);
+  }
+}
+
+async function handleAdminBatchUpload({
+  department,
+  year,
+  semester,
+  subject,
+  examType,
+  topic,
+  courseCode,
+}) {
+  if (state.batchItems.length === 0) {
+    setUploadStatus('Add at least one PDF file.', 'error');
+    return;
+  }
+
+  let firstInvalidCard = null;
+  state.batchItems.forEach((item) => {
+    setBatchCardError(item.uid, '');
+    const title = (item.title || '').trim();
+    if (!title) {
+      setBatchCardError(item.uid, 'Title is required.');
+      if (!firstInvalidCard) firstInvalidCard = getBatchCardEl(item.uid);
+      return;
+    }
+    if (!item.file) {
+      setBatchCardError(item.uid, 'Please select a PDF file.');
+      if (!firstInvalidCard) firstInvalidCard = getBatchCardEl(item.uid);
+      return;
+    }
+    if (!isPdfFile(item.file)) {
+      setBatchCardError(item.uid, 'Only PDF files (.pdf) are allowed.');
+      if (!firstInvalidCard) firstInvalidCard = getBatchCardEl(item.uid);
+      return;
+    }
+    if (item.file.size > MAX_PDF_BYTES) {
+      setBatchCardError(item.uid, `PDF exceeds 15 MB limit (${formatBytes(item.file.size)}).`);
+      if (!firstInvalidCard) firstInvalidCard = getBatchCardEl(item.uid);
+    }
+  });
+
+  if (firstInvalidCard) {
+    setUploadStatus('Fix the highlighted file items before uploading.', 'error');
+    firstInvalidCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+
+  const submitBtn = $('upload-submit-btn');
+  state.isBatchUploading = true;
+  setUploadFormLocked(true);
+
+  let uploadedCount = 0;
+
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    if (sessionErr || !sessionData?.session) {
+      throw new Error('Your session expired. Please sign in again.');
+    }
+    const activeSession = sessionData.session;
+    const queue = [...state.batchItems];
+    const total = queue.length;
+
+    for (let i = 0; i < total; i++) {
+      const item = queue[i];
+      const cardEl = getBatchCardEl(item.uid);
+      submitBtn.textContent = `Uploading ${i + 1} of ${total}...`;
+      if (cardEl) cardEl.classList.add('is-uploading');
+
+      try {
+        await uploadSinglePdfSubmission({
+          file: item.file,
+          title: item.title.trim(),
+          description: (item.description || '').trim(),
+          department,
+          year,
+          semester,
+          subject,
+          examType,
+          topic,
+          courseCode,
+          accessToken: activeSession.access_token,
+          userId: activeSession.user.id,
+          onStatus: (msg) => setUploadStatus(`[${i + 1}/${total}] ${msg}`, 'info'),
+        });
+
+        uploadedCount += 1;
+        state.batchItems = state.batchItems.filter((x) => x.uid !== item.uid);
+        if (cardEl) cardEl.remove();
+        renumberBatchCards();
+      } catch (itemErr) {
+        if (cardEl) cardEl.classList.remove('is-uploading');
+        setBatchCardError(item.uid, itemErr.message || 'Upload failed.');
+        setUploadStatus(
+          `Uploaded ${uploadedCount} of ${total}. Failed on "${item.title.trim()}": ${itemErr.message}`,
+          'error'
+        );
+        if (uploadedCount > 0) {
+          await loadAllData();
+        }
+        return;
+      }
+    }
+
+    state.isBatchUploading = false;
+    resetBatchUploadUI();
+    closeModal('upload-modal');
+    showToast(`Uploaded ${total} ${total === 1 ? 'PDF' : 'PDFs'}.`, 'success');
+    await loadAllData();
+  } catch (err) {
+    setUploadStatus(err.message || 'Batch upload failed.', 'error');
+  } finally {
+    state.isBatchUploading = false;
+    setUploadFormLocked(false);
+    submitBtn.textContent = 'Upload';
+  }
+}
+
 async function handleUploadSubmit(event) {
   event.preventDefault();
   if (!canUpload()) {
@@ -1530,14 +1931,33 @@ async function handleUploadSubmit(event) {
   const semester = $('up-semester').value.trim();
   const selectedSubjectId = $('up-subject').value;
   const selectedSubject = state.subjects.find((s) => s.id === selectedSubjectId);
-  if (!selectedSubject) {
-    setUploadStatus('Please select a fixed subject for this semester.', 'error');
+  if (!department || !year || !semester || !selectedSubject) {
+    setUploadStatus('Please select Department, Year, Semester, and Subject.', 'error');
     return;
   }
   const subject = selectedSubject.subject_name.trim();
   const examType = $('up-exam-type').value.trim();
   const topic = $('up-topic').value.trim();
   const courseCode = (selectedSubject.course_code || '').trim();
+
+  if (!examType || !topic) {
+    setUploadStatus('Please select Exam Type and enter a Topic.', 'error');
+    return;
+  }
+
+  if (isAdmin()) {
+    await handleAdminBatchUpload({
+      department,
+      year,
+      semester,
+      subject,
+      examType,
+      topic,
+      courseCode,
+    });
+    return;
+  }
+
   const title = $('up-title').value.trim();
   const description = $('up-description').value.trim();
   const file = $('up-file').files?.[0];
@@ -1597,82 +2017,21 @@ async function handleUploadSubmit(event) {
       }
     } else {
       // Path 2: PDF files (.pdf) -> Client-side compression -> Gatekeeper Worker -> Cloudflare R2 -> Supabase DB
-      const updateStatus = (msg) => setUploadStatus(msg, 'info');
-      const readyFile = await compressPdfFile(file, updateStatus);
-
-      if (readyFile.size < file.size) {
-        await new Promise((r) => setTimeout(r, 450));
-      }
-
-      setUploadStatus('Uploading...', 'info');
-      const workerRes = await fetch(WORKER_URL, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${activeSession.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fileName: readyFile.name,
-          fileSize: readyFile.size,
-          department,
-          year,
-          semester,
-          subject,
-          examType,
-          topic,
-        }),
-      });
-
-      if (!workerRes.ok) {
-        let exactError = `Upload rejected (${workerRes.status})`;
-        const rawText = await workerRes.text();
-        try {
-          const parsed = JSON.parse(rawText);
-          exactError = parsed.error || parsed.message || rawText || exactError;
-        } catch {
-          if (rawText) exactError = rawText;
-        }
-        throw new Error(exactError);
-      }
-
-      const { uploadUrl, r2Key } = await workerRes.json();
-      if (!uploadUrl || !r2Key) {
-        throw new Error('Invalid response from upload gatekeeper.');
-      }
-
-      setUploadStatus('Uploading...', 'info');
-      const putRes = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/pdf',
-        },
-        body: readyFile,
-      });
-
-      if (!putRes.ok) {
-        throw new Error(`Storage upload failed (${putRes.status} ${putRes.statusText}).`);
-      }
-
-      setUploadStatus('Saving...', 'info');
-      const { error: insertError } = await supabase.from('submissions').insert({
-        user_id: activeSession.user.id,
+      await uploadSinglePdfSubmission({
+        file,
         title,
-        course_code: courseCode,
-        description: description || null,
-        file_type: 'pdf',
-        r2_key: r2Key,
-        file_size_bytes: readyFile.size,
+        description,
         department,
         year,
         semester,
         subject,
-        exam_type: examType,
+        examType,
         topic,
+        courseCode,
+        accessToken: activeSession.access_token,
+        userId: activeSession.user.id,
+        onStatus: (msg) => setUploadStatus(msg, 'info'),
       });
-
-      if (insertError) {
-        throw new Error(insertError.message);
-      }
     }
 
     closeModal('upload-modal');
@@ -2421,6 +2780,12 @@ function setupEventListeners() {
 
   // Forms
   $('upload-form').addEventListener('submit', handleUploadSubmit);
+  $('batch-add-more-btn').addEventListener('click', () => {
+    if (state.isBatchUploading) return;
+    const { cardEl } = createBatchItem();
+    cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    cardEl.querySelector('.batch-title-input')?.focus();
+  });
   $('edit-form').addEventListener('submit', handleEditSubmit);
   $('admin-subject-form').addEventListener('submit', handleAdminSubjectSubmit);
 
