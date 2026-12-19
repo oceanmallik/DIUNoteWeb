@@ -1766,9 +1766,106 @@ code, .mono-text, .mono-pill {
   border-color: var(--accent);
 }
 
-.form-group select:disabled {
+.form-group select:disabled,
+.form-group input:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.topic-combobox {
+  position: relative;
+  width: 100%;
+}
+
+.topic-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.topic-input-wrap input {
+  padding-right: 32px;
+}
+
+.topic-toggle-btn {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.topic-toggle-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.topic-toggle-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.topic-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 210px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px;
+}
+
+.topic-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-option:hover,
+.topic-option.active {
+  background: var(--bg-surface-hover);
+}
+
+.topic-option-add {
+  color: var(--accent);
+  font-weight: 500;
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 8px;
+  border-radius: 0 0 4px 4px;
+}
+
+.topic-option-add:first-child {
+  border-top: none;
+  margin-top: 0;
+  padding-top: 7px;
+  border-radius: 4px;
+}
+
+.topic-dropdown-empty {
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .file-dropzone {

@@ -56,7 +56,6 @@ const DAILY_UPLOAD_LIMIT = 5;
 const TOTAL_UPLOAD_LIMIT = 50;
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.oceanmallik.diunote';
 
-const DEFAULT_DEPARTMENTS = ['SWE', 'ITM', 'CSE', 'EEE', 'BBA'];
 const YEAR_ORDER = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 const SEMESTER_ORDER = ['1st Semester', '2nd Semester', '3rd Semester'];
 const EXAM_ORDER = ['Midterm', 'Final'];
@@ -554,30 +553,71 @@ function getMatchingFixedSubjects(department, year, semester) {
   );
 }
 
+function getDatabaseDepartments() {
+  const departments = new Map();
+  const addDept = (raw) => {
+    const val = String(raw ?? '').trim();
+    if (!val) return;
+    const key = val.toLowerCase();
+    if (!departments.has(key)) {
+      departments.set(key, val);
+    }
+  };
+
+  state.subjects.forEach((subj) => addDept(subj.department));
+  state.archiveTaxonomy.forEach((row) => addDept(row.department));
+  state.submissions.forEach((s) => addDept(s.department));
+
+  return [...departments.values()].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+  );
+}
+
+function populateUploadDepartmentDropdown(preselectDept = null) {
+  const selectEl = $('up-department');
+  if (!selectEl) return;
+
+  const currentVal = preselectDept !== null ? preselectDept : selectEl.value;
+  const departments = getDatabaseDepartments();
+
+  if (departments.length === 0) {
+    selectEl.innerHTML = '<option value="">No departments found in database</option>';
+    selectEl.disabled = true;
+    return;
+  }
+
+  selectEl.disabled = false;
+  selectEl.innerHTML = [
+    '<option value="">Select Department</option>',
+    ...departments.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`),
+  ].join('');
+
+  if (currentVal) {
+    const match = departments.find((d) => d.toLowerCase() === currentVal.trim().toLowerCase());
+    selectEl.value = match || '';
+  }
+}
+
 function populateUploadDatalists() {
-  const departments = new Set(DEFAULT_DEPARTMENTS);
+  const departments = getDatabaseDepartments();
   const subjects = new Set();
   const topics = new Set();
 
   state.subjects.forEach((subj) => {
-    if (subj.department) departments.add(subj.department.trim());
     if (subj.subject_name) subjects.add(subj.subject_name.trim());
   });
 
   state.archiveTaxonomy.forEach((row) => {
-    if (row.department) departments.add(row.department.trim());
     if (row.subject) subjects.add(row.subject.trim());
     if (row.topic) topics.add(row.topic.trim());
   });
 
   state.submissions.forEach((s) => {
-    if (s.department) departments.add(s.department.trim());
     if (s.subject) subjects.add(s.subject.trim());
     if (s.topic) topics.add(s.topic.trim());
   });
 
-  $('list-departments').innerHTML = [...departments]
-    .sort()
+  $('list-departments').innerHTML = departments
     .map((d) => `<option value="${escapeHtml(d)}"></option>`)
     .join('');
 
@@ -590,6 +630,8 @@ function populateUploadDatalists() {
     .sort()
     .map((t) => `<option value="${escapeHtml(t)}"></option>`)
     .join('');
+
+  populateUploadDepartmentDropdown();
 }
 
 // ==================== NAVIGATION ====================
@@ -1748,6 +1790,160 @@ function updateUploadSubjectDropdown(preselectSubjectName = null) {
       selectEl.value = match.id;
     }
   }
+
+  updateUploadTopicState();
+}
+
+let topicDropdownActiveIndex = -1;
+
+function getExistingTopicsForUploadFolder() {
+  const department = $('up-department')?.value.trim() || '';
+  const year = $('up-year')?.value.trim() || '';
+  const semester = $('up-semester')?.value.trim() || '';
+  const selectedSubjectId = $('up-subject')?.value || '';
+  const selectedSubject = state.subjects.find((s) => s.id === selectedSubjectId);
+  const subject = selectedSubject ? (selectedSubject.subject_name || '').trim() : '';
+  const examType = $('up-exam-type')?.value.trim() || '';
+
+  if (!department || !year || !semester || !subject || !examType) {
+    return [];
+  }
+
+  const deptLower = department.toLowerCase();
+  const subjLower = subject.toLowerCase();
+  const examLower = examType.toLowerCase();
+
+  const topicsMap = new Map();
+  const addTopic = (raw) => {
+    const val = String(raw ?? '').trim();
+    if (!val) return;
+    const key = val.toLowerCase();
+    if (!topicsMap.has(key)) {
+      topicsMap.set(key, val);
+    }
+  };
+
+  state.archiveTaxonomy.forEach((row) => {
+    if (
+      (row.department || '').trim().toLowerCase() === deptLower &&
+      (row.year || '').trim() === year &&
+      (row.semester || '').trim() === semester &&
+      (row.subject || '').trim().toLowerCase() === subjLower &&
+      (row.exam_type || '').trim().toLowerCase() === examLower
+    ) {
+      addTopic(row.topic);
+    }
+  });
+
+  state.submissions.forEach((sub) => {
+    if (
+      (sub.department || '').trim().toLowerCase() === deptLower &&
+      (sub.year || '').trim() === year &&
+      (sub.semester || '').trim() === semester &&
+      (sub.subject || '').trim().toLowerCase() === subjLower &&
+      (sub.exam_type || '').trim().toLowerCase() === examLower
+    ) {
+      addTopic(sub.topic);
+    }
+  });
+
+  return [...topicsMap.values()].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+  );
+}
+
+function isUploadTopicFolderReady() {
+  return Boolean(
+    $('up-department')?.value.trim() &&
+    $('up-year')?.value.trim() &&
+    $('up-semester')?.value.trim() &&
+    $('up-subject')?.value &&
+    $('up-exam-type')?.value.trim()
+  );
+}
+
+function updateUploadTopicState() {
+  const inputEl = $('up-topic');
+  const toggleBtn = $('up-topic-toggle-btn');
+  if (!inputEl || !toggleBtn) return;
+
+  const ready = isUploadTopicFolderReady();
+  inputEl.disabled = !ready;
+  toggleBtn.disabled = !ready;
+  inputEl.placeholder = ready ? 'Select or type a topic' : 'Select Exam Type first';
+
+  if (!ready) {
+    closeTopicDropdown();
+    return;
+  }
+
+  const dropdownEl = $('up-topic-dropdown');
+  if (dropdownEl && !dropdownEl.classList.contains('hidden')) {
+    renderTopicDropdown(inputEl.value);
+  }
+}
+
+function closeTopicDropdown() {
+  const dropdownEl = $('up-topic-dropdown');
+  const inputEl = $('up-topic');
+  if (dropdownEl) dropdownEl.classList.add('hidden');
+  if (inputEl) inputEl.setAttribute('aria-expanded', 'false');
+  topicDropdownActiveIndex = -1;
+}
+
+function renderTopicDropdown(rawFilter = '') {
+  const dropdownEl = $('up-topic-dropdown');
+  const inputEl = $('up-topic');
+  if (!dropdownEl || !inputEl) return;
+
+  if (!isUploadTopicFolderReady()) {
+    closeTopicDropdown();
+    return;
+  }
+
+  const typed = String(rawFilter ?? '').trim();
+  const typedLower = typed.toLowerCase();
+  const existingTopics = getExistingTopicsForUploadFolder();
+  const filtered = typedLower
+    ? existingTopics.filter((t) => t.toLowerCase().includes(typedLower))
+    : existingTopics;
+
+  const exactMatchExists = typedLower
+    ? existingTopics.some((t) => t.toLowerCase() === typedLower)
+    : false;
+
+  const itemsHtml = [];
+
+  filtered.forEach((topic) => {
+    itemsHtml.push(
+      `<button class="topic-option" type="button" role="option" data-topic-value="${escapeHtml(topic)}">${escapeHtml(topic)}</button>`
+    );
+  });
+
+  if (filtered.length === 0 && !typed) {
+    itemsHtml.push('<div class="topic-dropdown-empty">No topics in this folder yet</div>');
+  }
+
+  if (typed && !exactMatchExists) {
+    itemsHtml.push(
+      `<button class="topic-option topic-option-add" type="button" role="option" data-topic-action="add" data-topic-value="${escapeHtml(typed)}">+ Add "${escapeHtml(typed)}" as topic</button>`
+    );
+  } else if (!typed) {
+    itemsHtml.push(
+      '<button class="topic-option topic-option-add" type="button" role="option" data-topic-action="focus-new">+ Add new topic...</button>'
+    );
+  }
+
+  dropdownEl.innerHTML = itemsHtml.join('');
+  dropdownEl.classList.remove('hidden');
+  inputEl.setAttribute('aria-expanded', 'true');
+  topicDropdownActiveIndex = -1;
+}
+
+function openTopicDropdown() {
+  const inputEl = $('up-topic');
+  if (!inputEl || inputEl.disabled) return;
+  renderTopicDropdown(inputEl.value);
 }
 
 function cleanPdfTitleFromFilename(fileName) {
@@ -1943,11 +2139,12 @@ function openUploadModal() {
   statusBox.className = 'status-box hidden';
   statusBox.textContent = '';
 
+  let preselectDept = null;
   let preselectSubject = null;
 
   // Pre-fill hierarchy fields if user is browsing inside Folder Explorer
   if (state.currentView === 'explorer') {
-    if (state.explorerPath.department) $('up-department').value = state.explorerPath.department;
+    if (state.explorerPath.department) preselectDept = state.explorerPath.department;
     if (state.explorerPath.year) $('up-year').value = state.explorerPath.year;
     if (state.explorerPath.semester) $('up-semester').value = state.explorerPath.semester;
     if (state.explorerPath.subject) preselectSubject = state.explorerPath.subject;
@@ -1955,7 +2152,10 @@ function openUploadModal() {
     if (state.explorerPath.topic) $('up-topic').value = state.explorerPath.topic;
   }
 
+  populateUploadDepartmentDropdown(preselectDept);
   updateUploadSubjectDropdown(preselectSubject);
+  updateUploadTopicState();
+  closeTopicDropdown();
   if (adminMode) {
     resetBatchUploadUI();
   }
@@ -3211,12 +3411,92 @@ function setupEventListeners() {
     }
   });
 
-  // Cascading Upload Subject dropdown
+  // Cascading Upload Subject & Topic dropdowns
   const refreshSubjectSelect = () => updateUploadSubjectDropdown();
-  $('up-department').addEventListener('input', refreshSubjectSelect);
   $('up-department').addEventListener('change', refreshSubjectSelect);
   $('up-year').addEventListener('change', refreshSubjectSelect);
   $('up-semester').addEventListener('change', refreshSubjectSelect);
+  $('up-subject').addEventListener('change', updateUploadTopicState);
+  $('up-exam-type').addEventListener('change', updateUploadTopicState);
+
+  const upTopicInput = $('up-topic');
+  const upTopicToggleBtn = $('up-topic-toggle-btn');
+  const upTopicDropdown = $('up-topic-dropdown');
+  const upTopicCombobox = $('up-topic-combobox');
+
+  upTopicInput.addEventListener('focus', () => openTopicDropdown());
+  upTopicInput.addEventListener('click', () => openTopicDropdown());
+  upTopicInput.addEventListener('input', () => renderTopicDropdown(upTopicInput.value));
+
+  upTopicToggleBtn.addEventListener('click', () => {
+    if (upTopicInput.disabled) return;
+    if (upTopicDropdown.classList.contains('hidden')) {
+      upTopicInput.focus();
+      openTopicDropdown();
+    } else {
+      closeTopicDropdown();
+    }
+  });
+
+  upTopicDropdown.addEventListener('mousedown', (e) => {
+    // Prevent input blur before click registers
+    e.preventDefault();
+  });
+
+  upTopicDropdown.addEventListener('click', (e) => {
+    const option = e.target.closest('.topic-option');
+    if (!option) return;
+
+    if (option.dataset.topicAction === 'focus-new') {
+      upTopicInput.value = '';
+      upTopicInput.focus();
+      renderTopicDropdown('');
+      return;
+    }
+
+    const chosen = option.dataset.topicValue || '';
+    if (chosen) {
+      upTopicInput.value = chosen;
+    }
+    closeTopicDropdown();
+  });
+
+  upTopicInput.addEventListener('keydown', (e) => {
+    const isHidden = upTopicDropdown.classList.contains('hidden');
+    if (e.key === 'Escape') {
+      closeTopicDropdown();
+      return;
+    }
+    if (isHidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      openTopicDropdown();
+      return;
+    }
+    if (isHidden) return;
+
+    const options = [...upTopicDropdown.querySelectorAll('.topic-option')];
+    if (options.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      topicDropdownActiveIndex = (topicDropdownActiveIndex + 1) % options.length;
+      options.forEach((opt, idx) => opt.classList.toggle('active', idx === topicDropdownActiveIndex));
+      options[topicDropdownActiveIndex].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      topicDropdownActiveIndex = (topicDropdownActiveIndex - 1 + options.length) % options.length;
+      options.forEach((opt, idx) => opt.classList.toggle('active', idx === topicDropdownActiveIndex));
+      options[topicDropdownActiveIndex].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && topicDropdownActiveIndex >= 0) {
+      e.preventDefault();
+      options[topicDropdownActiveIndex].click();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (upTopicCombobox && !upTopicCombobox.contains(e.target)) {
+      closeTopicDropdown();
+    }
+  });
 
   // Forms
   $('upload-form').addEventListener('submit', handleUploadSubmit);

@@ -623,14 +623,10 @@
         <div class="form-row-2">
           <div class="form-group">
             <label for="up-department">Department</label>
-            <input id="up-department" name="department" type="text" list="list-departments" placeholder="SWE" required />
-            <datalist id="list-departments">
-              <option value="SWE"></option>
-              <option value="ITM"></option>
-              <option value="CSE"></option>
-              <option value="EEE"></option>
-              <option value="BBA"></option>
-            </datalist>
+            <select id="up-department" name="department" required>
+              <option value="">Select Department</option>
+            </select>
+            <datalist id="list-departments"></datalist>
           </div>
           <div class="form-group">
             <label for="up-year">Year</label>
@@ -667,7 +663,15 @@
           </div>
           <div class="form-group">
             <label for="up-topic">Topic</label>
-            <input id="up-topic" name="topic" type="text" list="list-topics" placeholder="AVL Trees" required />
+            <div class="topic-combobox" id="up-topic-combobox">
+              <div class="topic-input-wrap">
+                <input id="up-topic" name="topic" type="text" placeholder="Select Exam Type first" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="up-topic-dropdown" disabled required />
+                <button id="up-topic-toggle-btn" class="topic-toggle-btn" type="button" aria-label="Show topic suggestions" disabled tabindex="-1">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+              </div>
+              <div id="up-topic-dropdown" class="topic-dropdown hidden" role="listbox"></div>
+            </div>
             <datalist id="list-topics"></datalist>
           </div>
         </div>
