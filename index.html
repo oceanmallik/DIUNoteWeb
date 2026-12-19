@@ -295,6 +295,10 @@
             <div class="explorer-header-actions">
               <button id="explorer-back-btn" class="btn btn-outline btn-sm hidden" type="button">Back</button>
               <button id="explorer-reset-btn" class="btn btn-ghost btn-sm hidden" type="button">Reset</button>
+              <button id="explorer-refresh-btn" class="btn btn-outline btn-sm explorer-refresh-btn" type="button" aria-label="Refresh folders and files" title="Refresh from server">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                <span>Refresh</span>
+              </button>
             </div>
           </div>
 
@@ -303,7 +307,13 @@
           </nav>
 
           <div class="explorer-subbar">
-            <span id="explorer-level-label" class="level-badge">Department</span>
+            <div class="explorer-subbar-left">
+              <span id="explorer-level-label" class="level-badge">Department</span>
+              <span id="explorer-sync-indicator" class="explorer-sync-indicator hidden" role="status" aria-live="polite">
+                <span class="explorer-sync-dot" aria-hidden="true"></span>
+                <span>Syncing...</span>
+              </span>
+            </div>
             <div class="filter-pills hidden" id="explorer-type-pills" role="group" aria-label="File type">
               <button class="pill active" type="button" data-type="all">All</button>
               <button class="pill" type="button" data-type="pdf">PDF</button>

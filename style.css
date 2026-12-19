@@ -1057,7 +1057,44 @@ code, .mono-text, .mono-pill {
 /* ==================== FOLDERS & BREADCRUMB ==================== */
 .explorer-header-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.explorer-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.explorer-refresh-btn.spinning svg {
+  animation: lbSpin 0.8s linear infinite;
+}
+
+.explorer-subbar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.explorer-sync-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+}
+
+.explorer-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .breadcrumb-bar {

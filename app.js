@@ -1,4 +1,12 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, WORKER_URL, R2_PUBLIC_URL } from './config.js';
+import {
+  TAXONOMY_CACHE_KEY,
+  buildTopicCacheKey,
+  loadCache,
+  saveCache,
+  removeCache,
+  clearTopicFileCaches,
+} from './archiveCache.js';
 
 // Validate and log Supabase configuration status (masking key to first 15 chars)
 const cleanSupabaseUrl = typeof SUPABASE_URL === 'string' ? SUPABASE_URL.trim().replace(/\/+$/, '') : '';
@@ -53,6 +61,11 @@ const YEAR_ORDER = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 const SEMESTER_ORDER = ['1st Semester', '2nd Semester', '3rd Semester'];
 const EXAM_ORDER = ['Midterm', 'Final'];
 
+const SUBMISSION_METADATA_COLUMNS =
+  'id, user_id, title, course_code, description, file_type, r2_key, file_size_bytes, is_pinned, upvotes_count, downloads_count, created_at, department, year, semester, subject, exam_type, topic, profiles!submissions_user_id_fkey(full_name, avatar_url)';
+const ARCHIVE_PREFETCH_CONCURRENCY = 2;
+const ARCHIVE_PREFETCH_MAX_TOPICS = 6;
+
 const HIERARCHY_LEVELS = [
   { key: 'department', label: 'Department', stepLabel: 'Department' },
   { key: 'year', label: 'Year', stepLabel: 'Year' },
@@ -97,6 +110,16 @@ const state = {
     topic: null,
   },
   explorerTypeFilter: 'all',
+  archiveTaxonomy: [],
+  archiveTaxonomySignature: '',
+  archiveTaxonomyLoaded: false,
+  archiveTaxonomySyncing: false,
+  topicFilesMap: new Map(),
+  topicFilesLoading: new Set(),
+  lastRevalidatedTopicKey: '',
+  prefetchedSubjects: new Set(),
+  codeContentCache: new Map(),
+  codeFetchToken: 0,
 
   adminTab: 'uploads',
   batchItems: [],
@@ -430,11 +453,11 @@ async function loadAllData() {
   const [submissionsRes, pinnedRes, profilesRes, subjectsRes] = await Promise.all([
     supabase
       .from('submissions')
-      .select('*, profiles!submissions_user_id_fkey(full_name, avatar_url)')
+      .select(SUBMISSION_METADATA_COLUMNS)
       .order('created_at', { ascending: false }),
     supabase
       .from('submissions')
-      .select('*, profiles!submissions_user_id_fkey(full_name, avatar_url)')
+      .select(SUBMISSION_METADATA_COLUMNS)
       .eq('is_pinned', true)
       .order('created_at', { ascending: false }),
     supabase
@@ -539,6 +562,12 @@ function populateUploadDatalists() {
   state.subjects.forEach((subj) => {
     if (subj.department) departments.add(subj.department.trim());
     if (subj.subject_name) subjects.add(subj.subject_name.trim());
+  });
+
+  state.archiveTaxonomy.forEach((row) => {
+    if (row.department) departments.add(row.department.trim());
+    if (row.subject) subjects.add(row.subject.trim());
+    if (row.topic) topics.add(row.topic.trim());
   });
 
   state.submissions.forEach((s) => {
@@ -779,6 +808,287 @@ function sortFolderNames(names, levelKey) {
   });
 }
 
+// ==================== ARCHIVE TAXONOMY & TOPIC CACHE ====================
+function normalizeTaxonomyRow(row) {
+  return {
+    department: String(row?.department ?? '').trim(),
+    year: String(row?.year ?? '').trim(),
+    semester: String(row?.semester ?? '').trim(),
+    subject: String(row?.subject ?? '').trim(),
+    course_code: String(row?.course_code ?? '').trim(),
+    exam_type: String(row?.exam_type ?? '').trim(),
+    topic: String(row?.topic ?? '').trim(),
+    files_count: Number(row?.files_count ?? 1) || 0,
+  };
+}
+
+function buildTaxonomyFromSubmissions(rows) {
+  const buckets = new Map();
+  (rows || []).forEach((row) => {
+    const norm = normalizeTaxonomyRow({ ...row, files_count: 1 });
+    const key = [
+      norm.department,
+      norm.year,
+      norm.semester,
+      norm.subject,
+      norm.exam_type,
+      norm.topic,
+    ].join('\u001f');
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.files_count += 1;
+      if (!existing.course_code && norm.course_code) {
+        existing.course_code = norm.course_code;
+      }
+    } else {
+      buckets.set(key, norm);
+    }
+  });
+  return [...buckets.values()];
+}
+
+function computeTaxonomySignature(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '[]';
+  return rows
+    .map((r) => `${r.department}|${r.year}|${r.semester}|${r.subject}|${r.course_code}|${r.exam_type}|${r.topic}|${r.files_count}`)
+    .sort()
+    .join('\n');
+}
+
+function setTaxonomySyncUI(syncing) {
+  state.archiveTaxonomySyncing = Boolean(syncing);
+  $('explorer-sync-indicator')?.classList.toggle('hidden', !state.archiveTaxonomySyncing);
+  $('explorer-refresh-btn')?.classList.toggle('spinning', state.archiveTaxonomySyncing);
+}
+
+function sanitizeSubmissionForCache(sub) {
+  if (!sub || typeof sub !== 'object') return sub;
+  const copy = { ...sub };
+  delete copy.code_content;
+  return copy;
+}
+
+function computeTopicFilesSignature(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '[]';
+  return rows
+    .map((s) => `${s.id}|${s.title}|${s.file_type}|${s.file_size_bytes}|${s.upvotes_count}|${s.is_pinned}|${s.created_at}|${s.topic}`)
+    .join('\n');
+}
+
+function hydrateArchiveTaxonomyFromCache() {
+  const cached = loadCache(TAXONOMY_CACHE_KEY);
+  if (cached && Array.isArray(cached.data)) {
+    const normalized = cached.data.map(normalizeTaxonomyRow);
+    state.archiveTaxonomy = normalized;
+    state.archiveTaxonomySignature = computeTaxonomySignature(normalized);
+    state.archiveTaxonomyLoaded = true;
+    return true;
+  }
+  return false;
+}
+
+async function fetchArchiveTaxonomy({ force = false } = {}) {
+  if (state.archiveTaxonomySyncing && !force) return state.archiveTaxonomy;
+
+  setTaxonomySyncUI(true);
+  try {
+    let rows = null;
+    const rpcRes = await supabase.rpc('get_archive_taxonomy');
+
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      rows = rpcRes.data.map(normalizeTaxonomyRow);
+    } else {
+      console.warn('[DIU Notes] get_archive_taxonomy RPC unavailable, falling back to lightweight select:', rpcRes.error?.message || rpcRes.error);
+      const fallbackRes = await supabase
+        .from('submissions')
+        .select('department, year, semester, subject, course_code, exam_type, topic');
+
+      if (fallbackRes.error) {
+        console.error('[DIU Notes] Fallback taxonomy query failed:', fallbackRes.error.message);
+        if (force) {
+          showToast(`Failed to refresh folders: ${fallbackRes.error.message}`, 'error');
+        }
+        return state.archiveTaxonomy;
+      }
+      rows = buildTaxonomyFromSubmissions(fallbackRes.data || []);
+    }
+
+    const nextSig = computeTaxonomySignature(rows);
+    const changed = nextSig !== state.archiveTaxonomySignature || !state.archiveTaxonomyLoaded;
+
+    state.archiveTaxonomy = rows;
+    state.archiveTaxonomySignature = nextSig;
+    state.archiveTaxonomyLoaded = true;
+    saveCache(TAXONOMY_CACHE_KEY, rows);
+
+    if (changed) {
+      populateUploadDatalists();
+      if (state.currentView === 'explorer') {
+        renderExplorer();
+      }
+    } else if (force && state.currentView === 'explorer') {
+      renderExplorer();
+    }
+
+    return rows;
+  } catch (err) {
+    console.warn('[DIU Notes] Archive taxonomy refresh error:', err?.message || err);
+    return state.archiveTaxonomy;
+  } finally {
+    setTaxonomySyncUI(false);
+  }
+}
+
+function getCachedTopicFiles(pathObj) {
+  const topicKey = buildTopicCacheKey(pathObj);
+  if (state.topicFilesMap.has(topicKey)) {
+    return state.topicFilesMap.get(topicKey);
+  }
+
+  const cached = loadCache(topicKey);
+  if (cached && Array.isArray(cached.data)) {
+    const cleanRows = cached.data.map(sanitizeSubmissionForCache);
+    state.topicFilesMap.set(topicKey, cleanRows);
+    return cleanRows;
+  }
+
+  return null;
+}
+
+function isExplorerAtTopic(pathObj) {
+  if (getExplorerDepth() !== HIERARCHY_LEVELS.length) return false;
+  return HIERARCHY_LEVELS.every((lvl) => (state.explorerPath[lvl.key] || '').trim() === (pathObj[lvl.key] || '').trim());
+}
+
+async function fetchTopicFiles(pathObj, { force = false, silent = false } = {}) {
+  const topicKey = buildTopicCacheKey(pathObj);
+  if (state.topicFilesLoading.has(topicKey) && !force) return state.topicFilesMap.get(topicKey) || null;
+
+  state.topicFilesLoading.add(topicKey);
+  if (!silent && isExplorerAtTopic(pathObj)) {
+    setTaxonomySyncUI(true);
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('submissions')
+      .select(SUBMISSION_METADATA_COLUMNS)
+      .eq('department', pathObj.department)
+      .eq('year', pathObj.year)
+      .eq('semester', pathObj.semester)
+      .eq('subject', pathObj.subject)
+      .eq('exam_type', pathObj.exam_type)
+      .eq('topic', pathObj.topic)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('[DIU Notes] Topic files fetch failed:', error.message);
+      if (force && !silent) {
+        showToast(`Failed to refresh topic files: ${error.message}`, 'error');
+      }
+      return state.topicFilesMap.get(topicKey) || null;
+    }
+
+    const cleanRows = (data || []).map(sanitizeSubmissionForCache);
+    const prevRows = state.topicFilesMap.get(topicKey);
+    const changed = !prevRows || computeTopicFilesSignature(prevRows) !== computeTopicFilesSignature(cleanRows);
+
+    state.topicFilesMap.set(topicKey, cleanRows);
+    saveCache(topicKey, cleanRows);
+
+    if (!silent && state.currentView === 'explorer' && isExplorerAtTopic(pathObj) && (changed || force)) {
+      renderExplorer();
+    }
+
+    return cleanRows;
+  } catch (err) {
+    console.warn('[DIU Notes] Topic files fetch error:', err?.message || err);
+    return state.topicFilesMap.get(topicKey) || null;
+  } finally {
+    state.topicFilesLoading.delete(topicKey);
+    if (!silent && !state.topicFilesLoading.size) {
+      setTaxonomySyncUI(false);
+    }
+  }
+}
+
+async function prefetchSubjectTopics(pathObj) {
+  const { department, year, semester, subject } = pathObj || {};
+  if (!department || !year || !semester || !subject) return;
+
+  const subjectKey = `${department}|${year}|${semester}|${subject}`.toLowerCase();
+  if (state.prefetchedSubjects.has(subjectKey)) return;
+  state.prefetchedSubjects.add(subjectKey);
+
+  // Gather distinct (exam_type, topic) pairs under this subject from in-memory taxonomy
+  const topicTargets = [];
+  const seen = new Set();
+
+  state.archiveTaxonomy.forEach((row) => {
+    if (
+      row.department === department &&
+      row.year === year &&
+      row.semester === semester &&
+      row.subject === subject &&
+      row.exam_type &&
+      row.topic
+    ) {
+      const target = {
+        department,
+        year,
+        semester,
+        subject,
+        exam_type: row.exam_type,
+        topic: row.topic,
+      };
+      const cacheKey = buildTopicCacheKey(target);
+      if (seen.has(cacheKey)) return;
+      seen.add(cacheKey);
+
+      // Only prefetch topics not already in memory or localStorage
+      if (!state.topicFilesMap.has(cacheKey) && !loadCache(cacheKey)) {
+        topicTargets.push(target);
+      }
+    }
+  });
+
+  const queue = topicTargets.slice(0, ARCHIVE_PREFETCH_MAX_TOPICS);
+  if (queue.length === 0) return;
+
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < queue.length) {
+      const idx = cursor;
+      cursor += 1;
+      await fetchTopicFiles(queue[idx], { silent: true });
+    }
+  };
+
+  const workers = Array.from(
+    { length: Math.min(ARCHIVE_PREFETCH_CONCURRENCY, queue.length) },
+    () => runWorker()
+  );
+  await Promise.all(workers);
+}
+
+function invalidateArchiveCaches({ affectedPaths = [], clearAllTopics = false } = {}) {
+  removeCache(TAXONOMY_CACHE_KEY);
+  state.prefetchedSubjects.clear();
+  state.lastRevalidatedTopicKey = '';
+
+  if (clearAllTopics) {
+    clearTopicFileCaches();
+    state.topicFilesMap.clear();
+  } else {
+    affectedPaths.forEach((p) => {
+      if (!p) return;
+      const key = buildTopicCacheKey(p);
+      removeCache(key);
+      state.topicFilesMap.delete(key);
+    });
+  }
+}
+
 function getExplorerDepth() {
   let depth = 0;
   for (const level of HIERARCHY_LEVELS) {
@@ -795,6 +1105,9 @@ function setExplorerLevel(depthIndex, value) {
   for (let i = depthIndex; i < HIERARCHY_LEVELS.length; i++) {
     state.explorerPath[HIERARCHY_LEVELS[i].key] = i === depthIndex ? value : null;
   }
+  if (depthIndex < HIERARCHY_LEVELS.length - 1) {
+    state.lastRevalidatedTopicKey = '';
+  }
   renderExplorer();
 }
 
@@ -803,6 +1116,7 @@ function resetExplorer() {
     state.explorerPath[lvl.key] = null;
   });
   state.explorerTypeFilter = 'all';
+  state.lastRevalidatedTopicKey = '';
   renderExplorer();
 }
 
@@ -835,33 +1149,44 @@ function renderExplorer() {
   }
   $('explorer-breadcrumb').innerHTML = crumbs.join('');
 
-  // Filter submissions matching current path prefix
-  const scopedSubmissions = state.submissions.filter((sub) => {
-    for (let i = 0; i < depth; i++) {
-      const key = HIERARCHY_LEVELS[i].key;
-      if ((sub[key] || '').trim() !== state.explorerPath[key]) {
-        return false;
-      }
-    }
-    return true;
-  });
-
   const typePillsEl = $('explorer-type-pills');
+
+  // Show full loading skeleton only on first visit with zero cached taxonomy and no subjects yet
+  if (depth < HIERARCHY_LEVELS.length && !state.archiveTaxonomyLoaded && state.archiveTaxonomy.length === 0 && state.subjects.length === 0) {
+    typePillsEl.classList.add('hidden');
+    $('explorer-level-label').textContent = HIERARCHY_LEVELS[depth].stepLabel;
+    $('explorer-grid').innerHTML = Array.from({ length: 6 }, () => '<div class="skeleton-card"></div>').join('');
+    return;
+  }
 
   if (depth < HIERARCHY_LEVELS.length) {
     typePillsEl.classList.add('hidden');
     const level = HIERARCHY_LEVELS[depth];
     $('explorer-level-label').textContent = level.stepLabel;
 
-    // Group distinct folder values from public.submissions
-    const groups = new Map();
-    scopedSubmissions.forEach((sub) => {
-      const folderVal = (sub[level.key] || 'Uncategorized').trim();
-      if (!groups.has(folderVal)) groups.set(folderVal, []);
-      groups.get(folderVal).push(sub);
+    // Derive folder tree directly from in-memory taxonomy (zero extra Supabase query)
+    const scopedTaxonomy = state.archiveTaxonomy.filter((row) => {
+      for (let i = 0; i < depth; i++) {
+        const key = HIERARCHY_LEVELS[i].key;
+        if ((row[key] || '').trim() !== state.explorerPath[key]) {
+          return false;
+        }
+      }
+      return true;
     });
 
-    // Scope public.subjects to current path prefix (for depths 0..3: Department > Year > Semester > Subject)
+    const folderCounts = new Map();
+    const courseCodeBySubject = new Map();
+
+    scopedTaxonomy.forEach((row) => {
+      const folderVal = (row[level.key] || 'Uncategorized').trim();
+      folderCounts.set(folderVal, (folderCounts.get(folderVal) || 0) + (Number(row.files_count) || 0));
+      if (depth === 3 && row.course_code && !courseCodeBySubject.has(folderVal)) {
+        courseCodeBySubject.set(folderVal, row.course_code.trim());
+      }
+    });
+
+    // Merge public.subjects so empty fixed folders stay visible at depths 0..3
     const scopedFixedSubjects = state.subjects.filter((subj) => {
       if (state.explorerPath.department && (subj.department || '').trim().toLowerCase() !== state.explorerPath.department.trim().toLowerCase()) {
         return false;
@@ -875,29 +1200,30 @@ function renderExplorer() {
       return true;
     });
 
-    const fixedCourseCodeBySubject = new Map();
-
     if (depth < 3) {
-      // Ensure departments/years/semesters defined in public.subjects are reachable even with 0 submissions
       scopedFixedSubjects.forEach((subj) => {
         const val = (subj[level.key] || '').trim();
-        if (val && !groups.has(val)) {
-          groups.set(val, []);
+        if (val && !folderCounts.has(val)) {
+          folderCounts.set(val, 0);
         }
       });
     } else if (depth === 3) {
-      // At Department > Year > Semester, display all fixed subjects from public.subjects even with 0 files
       scopedFixedSubjects.forEach((subj) => {
         const subjName = (subj.subject_name || '').trim();
         if (!subjName) return;
-        fixedCourseCodeBySubject.set(subjName, (subj.course_code || '').trim());
-        if (!groups.has(subjName)) {
-          groups.set(subjName, []);
+        courseCodeBySubject.set(subjName, (subj.course_code || '').trim());
+        if (!folderCounts.has(subjName)) {
+          folderCounts.set(subjName, 0);
         }
       });
     }
 
-    const sortedFolders = sortFolderNames(groups.keys(), level.key);
+    // Silently prefetch the first few topics when entering a subject view
+    if (depth === 4 && state.explorerPath.subject) {
+      prefetchSubjectTopics(state.explorerPath);
+    }
+
+    const sortedFolders = sortFolderNames(folderCounts.keys(), level.key);
 
     if (sortedFolders.length === 0) {
       $('explorer-grid').innerHTML = '<div class="empty-state">No folders</div>';
@@ -906,9 +1232,8 @@ function renderExplorer() {
 
     $('explorer-grid').innerHTML = sortedFolders
       .map((folderName) => {
-        const items = groups.get(folderName) || [];
-        const fileCount = items.length;
-        const courseCode = fixedCourseCodeBySubject.get(folderName);
+        const fileCount = folderCounts.get(folderName) || 0;
+        const courseCode = depth === 3 ? courseCodeBySubject.get(folderName) : '';
         const countLabel = `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
 
         return `
@@ -931,13 +1256,25 @@ function renderExplorer() {
       })
       .join('');
   } else {
-    // Level 6: Files inside Topic
+    // Level 6: Files inside Topic (cached in localStorage, silently revalidated)
     typePillsEl.classList.remove('hidden');
     typePillsEl.querySelectorAll('.pill').forEach((pill) => {
       pill.classList.toggle('active', pill.dataset.type === state.explorerTypeFilter);
     });
 
-    const filteredFiles = scopedSubmissions.filter(
+    const cachedFiles = getCachedTopicFiles(state.explorerPath);
+    const topicKey = buildTopicCacheKey(state.explorerPath);
+
+    if (cachedFiles === null) {
+      $('explorer-level-label').textContent = state.explorerPath.topic;
+      $('explorer-grid').innerHTML = Array.from({ length: 3 }, () => '<div class="skeleton-card"></div>').join('');
+      if (!state.topicFilesLoading.has(topicKey)) {
+        fetchTopicFiles(state.explorerPath);
+      }
+      return;
+    }
+
+    const filteredFiles = cachedFiles.filter(
       (s) => state.explorerTypeFilter === 'all' || s.file_type === state.explorerTypeFilter
     );
 
@@ -945,10 +1282,15 @@ function renderExplorer() {
 
     if (filteredFiles.length === 0) {
       $('explorer-grid').innerHTML = '<div class="empty-state">No files found</div>';
-      return;
+    } else {
+      $('explorer-grid').innerHTML = filteredFiles.map(buildSubmissionCardHtml).join('');
     }
 
-    $('explorer-grid').innerHTML = filteredFiles.map(buildSubmissionCardHtml).join('');
+    // Silent stale-while-revalidate refresh once per topic entry (avoids extra queries on filter pill toggles)
+    if (state.lastRevalidatedTopicKey !== topicKey && !state.topicFilesLoading.has(topicKey)) {
+      state.lastRevalidatedTopicKey = topicKey;
+      fetchTopicFiles(state.explorerPath);
+    }
   }
 }
 
@@ -1322,7 +1664,8 @@ async function handleAdminSubjectSubmit(event) {
 
     $('admin-subject-form').reset();
     showToast(`Added fixed subject ${courseCode}: ${subjectName}`, 'success');
-    await loadAllData();
+    invalidateArchiveCaches();
+    await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
   } catch (err) {
     statusBox.textContent = err.message || 'Failed to add fixed subject.';
     statusBox.className = 'status-box error';
@@ -1351,7 +1694,8 @@ function requestDeleteSubject(subjectId) {
         return;
       }
       showToast('Fixed subject removed.', 'success');
-      await loadAllData();
+      invalidateArchiveCaches();
+      await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
     },
   });
 }
@@ -1899,7 +2243,8 @@ async function handleAdminBatchUpload({
           'error'
         );
         if (uploadedCount > 0) {
-          await loadAllData();
+          invalidateArchiveCaches({ clearAllTopics: true });
+          await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
         }
         return;
       }
@@ -1909,7 +2254,11 @@ async function handleAdminBatchUpload({
     resetBatchUploadUI();
     closeModal('upload-modal');
     showToast(`Uploaded ${total} ${total === 1 ? 'PDF' : 'PDFs'}.`, 'success');
-    await loadAllData();
+    invalidateArchiveCaches({
+      affectedPaths: [{ department, year, semester, subject, exam_type: examType, topic }],
+      clearAllTopics: true,
+    });
+    await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
   } catch (err) {
     setUploadStatus(err.message || 'Batch upload failed.', 'error');
   } finally {
@@ -2036,7 +2385,10 @@ async function handleUploadSubmit(event) {
 
     closeModal('upload-modal');
     showToast('Resource uploaded successfully!', 'success');
-    await loadAllData();
+    invalidateArchiveCaches({
+      affectedPaths: [{ department, year, semester, subject, exam_type: examType, topic }],
+    });
+    await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
   } catch (err) {
     setUploadStatus(err.message || 'Upload failed.', 'error');
   } finally {
@@ -2087,6 +2439,9 @@ async function handleEditSubmit(event) {
       description: $('edit-description').value.trim() || null,
     };
 
+    const existingSub = state.submissions.find((s) => s.id === submissionId) ||
+      state.pinnedSubmissions.find((s) => s.id === submissionId);
+
     const { error } = await supabase
       .from('submissions')
       .update(payload)
@@ -2096,7 +2451,10 @@ async function handleEditSubmit(event) {
 
     closeModal('edit-modal');
     showToast('Submission updated.', 'success');
-    await loadAllData();
+    const affectedPaths = [payload];
+    if (existingSub) affectedPaths.push(existingSub);
+    invalidateArchiveCaches({ affectedPaths });
+    await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
   } catch (err) {
     statusBox.textContent = err.message || 'Failed to update submission.';
     statusBox.className = 'status-box error';
@@ -2157,8 +2515,10 @@ function requestDeleteSubmission(submissionId) {
         }
 
         state.userPinnedNotes.delete(sub.id);
+        state.codeContentCache.delete(sub.id);
         showToast('Submission deleted.', 'success');
-        await loadAllData();
+        invalidateArchiveCaches({ affectedPaths: [sub] });
+        await Promise.all([loadAllData(), fetchArchiveTaxonomy({ force: true })]);
       } catch (err) {
         showToast(`Delete failed: ${err.message}`, 'error');
       }
@@ -2408,9 +2768,55 @@ function closeViewerView() {
   switchView(state.previousView || 'dashboard');
 }
 
+function findSubmissionById(submissionId) {
+  let sub = state.submissions.find((s) => s.id === submissionId) ||
+            state.pinnedSubmissions.find((s) => s.id === submissionId);
+  if (sub) return sub;
+
+  for (const rows of state.topicFilesMap.values()) {
+    const match = rows.find((s) => s.id === submissionId);
+    if (match) return match;
+  }
+  return null;
+}
+
+async function fetchSubmissionCodeContent(submissionId) {
+  if (state.codeContentCache.has(submissionId)) {
+    return state.codeContentCache.get(submissionId);
+  }
+
+  const { data, error } = await supabase
+    .from('submissions')
+    .select('id, code_content')
+    .eq('id', submissionId)
+    .single();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const code = data?.code_content ?? '';
+  state.codeContentCache.set(submissionId, code);
+  return code;
+}
+
+function renderCodeInViewer(codeText, fileType) {
+  const codeEl = $('viewer-code-block');
+  codeEl.removeAttribute('data-highlighted');
+  codeEl.className = `language-${getHljsLanguage(fileType)}`;
+  codeEl.textContent = codeText;
+
+  if (window.hljs) {
+    window.hljs.highlightElement(codeEl);
+  }
+
+  const lineCount = Math.max(1, codeText.split('\n').length);
+  const lineNumbers = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n');
+  $('viewer-line-numbers').textContent = lineNumbers;
+}
+
 function openViewerView(submissionId) {
-  const sub = state.submissions.find((s) => s.id === submissionId) ||
-              state.pinnedSubmissions.find((s) => s.id === submissionId);
+  const sub = findSubmissionById(submissionId);
   if (!sub) return;
 
   if (state.currentView !== 'viewer') {
@@ -2466,21 +2872,32 @@ function openViewerView(submissionId) {
   if (isPdf) {
     loadProtectedPdf(buildR2Url(sub.r2_key));
   } else {
-    const codeText = sub.code_content || '';
-    const codeEl = $('viewer-code-block');
-    codeEl.removeAttribute('data-highlighted');
-    codeEl.className = `language-${getHljsLanguage(sub.file_type)}`;
-    codeEl.textContent = codeText;
-
-    if (window.hljs) {
-      window.hljs.highlightElement(codeEl);
-    }
-
-    const lineCount = Math.max(1, codeText.split('\n').length);
-    const lineNumbers = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n');
-    $('viewer-line-numbers').textContent = lineNumbers;
-
     $('viewer-copy-btn').querySelector('span').textContent = 'Copy';
+    const token = ++state.codeFetchToken;
+
+    if (state.codeContentCache.has(sub.id)) {
+      renderCodeInViewer(state.codeContentCache.get(sub.id), sub.file_type);
+    } else if (typeof sub.code_content === 'string') {
+      state.codeContentCache.set(sub.id, sub.code_content);
+      renderCodeInViewer(sub.code_content, sub.file_type);
+    } else {
+      const codeEl = $('viewer-code-block');
+      codeEl.removeAttribute('data-highlighted');
+      codeEl.className = '';
+      codeEl.textContent = 'Loading code...';
+      $('viewer-line-numbers').textContent = '1';
+
+      fetchSubmissionCodeContent(sub.id)
+        .then((codeText) => {
+          if (token !== state.codeFetchToken || state.activeViewerSubmission?.id !== sub.id) return;
+          renderCodeInViewer(codeText, sub.file_type);
+        })
+        .catch((err) => {
+          if (token !== state.codeFetchToken || state.activeViewerSubmission?.id !== sub.id) return;
+          codeEl.textContent = `// Failed to load code content: ${err.message}`;
+          showToast(`Failed to load code: ${err.message}`, 'error');
+        });
+    }
   }
 }
 
@@ -2488,7 +2905,19 @@ async function copyViewerCode() {
   const sub = state.activeViewerSubmission;
   if (!sub || sub.file_type === 'pdf') return;
 
-  const text = sub.code_content || '';
+  let text = state.codeContentCache.get(sub.id);
+  if (typeof text !== 'string') {
+    if (typeof sub.code_content === 'string') {
+      text = sub.code_content;
+    } else {
+      try {
+        text = await fetchSubmissionCodeContent(sub.id);
+      } catch (err) {
+        showToast(`Failed to copy code: ${err.message}`, 'error');
+        return;
+      }
+    }
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
@@ -2703,11 +3132,22 @@ function setupEventListeners() {
     const depth = getExplorerDepth();
     if (depth > 0) {
       state.explorerPath[HIERARCHY_LEVELS[depth - 1].key] = null;
+      state.lastRevalidatedTopicKey = '';
       renderExplorer();
     }
   });
 
   $('explorer-reset-btn').addEventListener('click', resetExplorer);
+
+  $('explorer-refresh-btn')?.addEventListener('click', async () => {
+    state.prefetchedSubjects.clear();
+    state.lastRevalidatedTopicKey = '';
+    const tasks = [fetchArchiveTaxonomy({ force: true })];
+    if (getExplorerDepth() === HIERARCHY_LEVELS.length) {
+      tasks.push(fetchTopicFiles(state.explorerPath, { force: true }));
+    }
+    await Promise.all(tasks);
+  });
 
   $('explorer-type-pills').addEventListener('click', (e) => {
     const pill = e.target.closest('.pill[data-type]');
@@ -2860,6 +3300,9 @@ async function initApp() {
     state.currentView = initialHash;
   }
 
+  // Synchronously hydrate archive taxonomy from localStorage for instant folder rendering
+  hydrateArchiveTaxonomyFromCache();
+
   // Subscribe to auth state changes
   supabase.auth.onAuthStateChange(async (_event, session) => {
     state.session = session;
@@ -2896,7 +3339,9 @@ async function initApp() {
 
   updateAuthUI();
   switchView(state.currentView);
-  await loadAllData();
+  // Kick off background SWR taxonomy refresh immediately (non-blocking if cached)
+  const taxonomyPromise = fetchArchiveTaxonomy();
+  await Promise.all([loadAllData(), taxonomyPromise]);
 }
 
 initApp();
